@@ -1,0 +1,6 @@
+{
+  "name": "Mom's Hand",
+  "description": "Every recipe has a story. Every hand can cook. A worldwide cooking platform and progressive web app celebrating global home kitchens, cultural recipes, multilingual translation, and smart culinary assistance.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
