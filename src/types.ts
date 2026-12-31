@@ -423,4 +423,5 @@ export type AppPage =
   | 'account'
   | 'admin'
   | 'notifications'
-  | 'service-status';
+  | 'service-status'
+  | 'music';

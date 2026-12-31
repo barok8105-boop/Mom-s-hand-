@@ -8,6 +8,7 @@ import {
   Home,
   Menu,
   Moon,
+  Music2,
   Shield,
   Sun,
   User,
@@ -84,6 +85,9 @@ import {
   NotificationsView,
 } from './pages/UpdatesFeedbackAdmin';
 import { AccountView, ServiceStatusView } from './pages/AccountAndStatus';
+import { CURATED_SPOTIFY_ITEMS, SpotifyEmbedItem } from './data/spotifyCurated';
+import { FloatingSpotifyPanel } from './components/FloatingSpotifyPanel';
+import { MusicPage } from './pages/MusicPage';
 
 const STORAGE_KEYS = {
   lang: 'mh_lang_v1',
@@ -110,6 +114,8 @@ const STORAGE_KEYS = {
   securityEvents: 'mh_security_events_v1',
   sessions: 'mh_sessions_v1',
   customRecipes: 'mh_custom_catalog_v1',
+  customSpotify: 'mh_custom_spotify_v1',
+  activeSpotifyId: 'mh_active_spotify_id_v1',
 };
 
 const INITIAL_NOTIFICATIONS: NotificationItem[] = [
@@ -250,6 +256,24 @@ export default function App() {
   const [customRecipes, setCustomRecipes] = useState<Recipe[]>(() =>
     loadJson<Recipe[]>(STORAGE_KEYS.customRecipes, [])
   );
+  const [customSpotifyItems, setCustomSpotifyItems] = useState<SpotifyEmbedItem[]>(() =>
+    loadJson<SpotifyEmbedItem[]>(STORAGE_KEYS.customSpotify, [])
+  );
+  const [activeSpotifyId, setActiveSpotifyId] = useState<string>(() =>
+    loadJson<string>(STORAGE_KEYS.activeSpotifyId, CURATED_SPOTIFY_ITEMS[0].id)
+  );
+  const [spotifyPanelOpen, setSpotifyPanelOpen] = useState(false);
+  const [spotifyPanelExpanded, setSpotifyPanelExpanded] = useState(false);
+
+  const allSpotifyItems = useMemo(
+    () => [...customSpotifyItems, ...CURATED_SPOTIFY_ITEMS],
+    [customSpotifyItems]
+  );
+
+  const activeSpotifyItem = useMemo(
+    () => allSpotifyItems.find((item) => item.id === activeSpotifyId) ?? CURATED_SPOTIFY_ITEMS[0],
+    [allSpotifyItems, activeSpotifyId]
+  );
 
   const combinedRecipes = useMemo(
     () => [...customRecipes, ...ALL_RECIPES],
@@ -298,6 +322,8 @@ export default function App() {
   useEffect(() => saveJson(STORAGE_KEYS.securityEvents, securityEvents), [securityEvents]);
   useEffect(() => saveJson(STORAGE_KEYS.sessions, sessions), [sessions]);
   useEffect(() => saveJson(STORAGE_KEYS.customRecipes, customRecipes), [customRecipes]);
+  useEffect(() => saveJson(STORAGE_KEYS.customSpotify, customSpotifyItems), [customSpotifyItems]);
+  useEffect(() => saveJson(STORAGE_KEYS.activeSpotifyId, activeSpotifyId), [activeSpotifyId]);
 
   // Enforce session expiration check on mount
   useEffect(() => {
@@ -339,6 +365,9 @@ export default function App() {
       setPage('countries');
     } else {
       setPage(nextPage);
+      if (nextPage === 'music') {
+        setSpotifyPanelOpen(true);
+      }
     }
     setMenuOpen(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -511,6 +540,15 @@ export default function App() {
               }`}
             >
               {t.navCommunity}
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('music')}
+              className={`whitespace-nowrap shrink-0 transition hover:text-neutral-950 dark:hover:text-neutral-50 ${
+                page === 'music' ? 'text-neutral-950 dark:text-neutral-50' : ''
+              }`}
+            >
+              Music
             </button>
             <button
               type="button"
@@ -1200,6 +1238,33 @@ export default function App() {
           />
         )}
 
+        {page === 'music' && (
+          <MusicPage
+            items={allSpotifyItems}
+            activeItem={activeSpotifyItem}
+            isPanelOpen={spotifyPanelOpen}
+            onSelectItem={(item) => {
+              setActiveSpotifyId(item.id);
+              setSpotifyPanelOpen(true);
+            }}
+            onOpenPanel={() => setSpotifyPanelOpen(true)}
+            onAddCustomItem={(item) => {
+              setCustomSpotifyItems((prev) => [item, ...prev.filter((x) => x.id !== item.id)]);
+              showToast('Saved Spotify link to your kitchen music');
+            }}
+            onRemoveCustomItem={(id) => {
+              setCustomSpotifyItems((prev) => {
+                const next = prev.filter((x) => x.id !== id);
+                if (activeSpotifyId === id) {
+                  setActiveSpotifyId(CURATED_SPOTIFY_ITEMS[0].id);
+                }
+                return next;
+              });
+              showToast('Removed saved Spotify link');
+            }}
+          />
+        )}
+
         {page === 'service-status' && (
           <ServiceStatusView serviceStatus={serviceStatus} />
         )}
@@ -1229,6 +1294,7 @@ export default function App() {
               <button type="button" onClick={() => navigate('countries')} className="block text-neutral-600 hover:underline dark:text-neutral-400">Countries Directory</button>
               <button type="button" onClick={() => navigate('explore')} className="block text-neutral-600 hover:underline dark:text-neutral-400">Explore the World</button>
               <button type="button" onClick={() => navigate('passport')} className="block text-neutral-600 hover:underline dark:text-neutral-400">Kitchen Passport</button>
+              <button type="button" onClick={() => navigate('music')} className="block text-neutral-600 hover:underline dark:text-neutral-400">Kitchen Music (Spotify)</button>
               <button type="button" onClick={() => navigate('updates')} className="block text-neutral-600 hover:underline dark:text-neutral-400">Fresh From Mom’s Kitchen</button>
             </div>
 
@@ -1366,6 +1432,7 @@ export default function App() {
                 { page: 'challenge' as AppPage, label: 'World Cooking Challenge', icon: Compass },
                 { page: 'world-dishes' as AppPage, label: 'Explore World Dishes', icon: Globe },
                 { page: 'passport' as AppPage, label: 'Kitchen Passport', icon: Compass },
+                { page: 'music' as AppPage, label: 'Kitchen Music (Spotify)', icon: Music2 },
                 { page: 'secret-book' as AppPage, label: "Mom's Secret Recipe Book", icon: BookOpen },
                 { page: 'planner' as AppPage, label: 'Weekly Meal Planner', icon: BookOpen },
                 { page: 'snap' as AppPage, label: 'Snap & Cook', icon: ChefHat },
@@ -1434,9 +1501,19 @@ export default function App() {
         />
       )}
 
+      {/* Persistent Official Spotify Floating Music Panel */}
+      <FloatingSpotifyPanel
+        activeItem={activeSpotifyItem}
+        isOpen={spotifyPanelOpen}
+        isExpanded={spotifyPanelExpanded}
+        onToggleOpen={() => setSpotifyPanelOpen((open) => !open)}
+        onToggleExpanded={() => setSpotifyPanelExpanded((exp) => !exp)}
+        onOpenMusicPage={() => navigate('music')}
+      />
+
       {/* Offline Status Banner */}
       {!isOnline && (
-        <div className="no-print fixed bottom-16 start-4 z-40 inline-flex items-center gap-2 rounded-xl border border-amber-400 bg-amber-100 px-3.5 py-2 text-xs font-medium text-amber-950 md:bottom-4">
+        <div className="no-print fixed bottom-[7.5rem] start-3 z-40 inline-flex items-center gap-2 rounded-xl border border-amber-400 bg-amber-100 px-3.5 py-2 text-xs font-medium text-amber-950 md:bottom-[4.5rem] md:start-5">
           <WifiOff className="h-4 w-4" />
           {t.offlineNote}
         </div>
