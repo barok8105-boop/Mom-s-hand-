@@ -272,6 +272,89 @@ export interface NotificationPrefs {
   browserPushRequested: boolean;
 }
 
+export type AuthProviderId = 'google' | 'apple' | 'azure' | 'github' | 'yahoo';
+
+export interface SessionDevice {
+  id: string;
+  userId: string;
+  deviceLabel: string;
+  createdAt: string;
+  lastActiveAt: string;
+  expiresAt: string;
+  revokedAt?: string;
+  current?: boolean;
+}
+
+export interface SecurityEvent {
+  id: string;
+  userId?: string;
+  email?: string;
+  eventType:
+    | 'login_success'
+    | 'login_failed'
+    | 'rate_limited'
+    | 'suspicious_login'
+    | 'password_reset_requested'
+    | 'logout_all'
+    | 'duplicate_photo_blocked'
+    | 'rapid_submission_flagged'
+    | 'account_deleted'
+    | 'role_updated';
+  severity: 'info' | 'warning' | 'high';
+  deviceLabel: string;
+  details: string;
+  createdAt: string;
+}
+
+export interface PhotoVerificationReport {
+  aiAvailable: boolean;
+  matchScore: number | null;
+  confidence: 'high' | 'medium' | 'low' | 'unavailable';
+  observedFood: string;
+  looksHomemadeOrPlated: string;
+  reasoning: string;
+  duplicateDetected: boolean;
+  suspiciousFlags: string[];
+  recommendedStatus: 'pending_review' | 'approved' | 'rejected';
+  disclaimer: string;
+  model?: string;
+}
+
+export interface PhotoSubmission {
+  id: string;
+  userId: string;
+  userName: string;
+  countryCode: string;
+  countryName: string;
+  recipeId: string;
+  recipeTitle: string;
+  photoDataUrl: string;
+  sha256Hash: string;
+  note?: string;
+  verification: PhotoVerificationReport;
+  status: 'pending_review' | 'approved' | 'rejected';
+  adminNote?: string;
+  submittedAt: string;
+  reviewedAt?: string;
+  reviewedBy?: string;
+}
+
+export interface RewardClaim {
+  id: string;
+  userId: string;
+  userName: string;
+  userEmail: string;
+  verifiedCount: number;
+  rewardAmountEtb: number;
+  contactNote: string;
+  status: 'pending' | 'approved' | 'rejected' | 'paid';
+  paymentReference?: string;
+  adminNote?: string;
+  paidAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface LocalUserProfile {
   id: string;
   name: string;
@@ -285,15 +368,24 @@ export interface LocalUserProfile {
   privacyPassportPublic: boolean;
   privacyRecipesPublic: boolean;
   isAdmin: boolean;
+  role?: 'member' | 'moderator' | 'admin';
+  mfaEnabled?: boolean;
   createdAt: string;
-  emailVerified: false; // Local device mode only; real email verification requires external auth provider
+  emailVerified: boolean;
+  authMode?: 'local_device' | 'supabase';
 }
 
 export interface ServiceStatus {
   aiConfigured: boolean;
+  ttsConfigured?: boolean;
+  companionConfigured?: boolean;
   translationConfigured: boolean;
   snapCookConfigured: boolean;
   youtubeConfigured?: boolean;
+  supabaseConfigured?: boolean;
+  enabledOAuthProviders?: AuthProviderId[];
+  rewardProgramActive?: boolean;
+  photoStorageMode?: 'local_device' | 'supabase_private_bucket';
   cloudDatabaseConfigured: boolean;
   cloudAuthConfigured: boolean;
   emailServiceConfigured: boolean;
@@ -311,6 +403,7 @@ export interface ServiceStatus {
 export type AppPage =
   | 'home'
   | 'world-dishes'
+  | 'challenge'
   | 'countries'
   | 'country'
   | 'recipe'

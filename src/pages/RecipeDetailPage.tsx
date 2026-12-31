@@ -11,6 +11,7 @@ import {
   Printer,
   Share2,
   ShieldCheck,
+  Sparkles,
   Star,
 } from 'lucide-react';
 import { LanguageConfig, Recipe, RecipeReview, ServiceStatus } from '../types';
@@ -50,6 +51,7 @@ interface RecipeDetailPageProps {
   onMarkCooked: (recipe: Recipe) => void;
   onAddToMealPlan: (recipeId: string) => void;
   onOpenHelperWithRecipe: (recipe: Recipe) => void;
+  onStartCompanion?: (recipe: Recipe) => void;
 }
 
 export const RecipeDetailPage: React.FC<RecipeDetailPageProps> = ({
@@ -70,6 +72,7 @@ export const RecipeDetailPage: React.FC<RecipeDetailPageProps> = ({
   onMarkCooked,
   onAddToMealPlan,
   onOpenHelperWithRecipe,
+  onStartCompanion,
 }) => {
   const [servings, setServings] = useState(recipe.servings);
   const [cookingOpen, setCookingOpen] = useState(false);
@@ -290,6 +293,17 @@ export const RecipeDetailPage: React.FC<RecipeDetailPageProps> = ({
               <ChefHat className="h-4 w-4" />
               {t.startCookingMode}
             </button>
+
+            {onStartCompanion && (
+              <button
+                type="button"
+                onClick={() => onStartCompanion(recipe)}
+                className="flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-neutral-950 text-xs font-medium text-neutral-950 transition hover:bg-neutral-100 dark:border-neutral-200 dark:text-neutral-50 dark:hover:bg-neutral-900"
+              >
+                <Sparkles className="h-4 w-4" />
+                Start AI Cooking Companion (Voice & Q&A)
+              </button>
+            )}
 
             <div className="grid grid-cols-2 gap-2.5">
               <button

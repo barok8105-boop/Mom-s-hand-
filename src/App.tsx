@@ -26,13 +26,18 @@ import {
   NotificationPrefs,
   PassportStamp,
   PersonalRecipe,
+  PhotoSubmission,
   Recipe,
   RecipeFolder,
   RecipeReview,
+  RewardClaim,
+  SecurityEvent,
   ServiceStatus,
+  SessionDevice,
   WeeklyMealPlan,
 } from './types';
 import { ALL_RECIPES } from './data/worldDishes';
+import { getDeviceLabel, SESSION_DURATION_MS } from './lib/authSecurity';
 import {
   INITIAL_CHALLENGES,
   INITIAL_RELEASES,
@@ -48,9 +53,11 @@ import { loadJson, saveJson } from './lib/storage';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { BrandMark } from './components/BrandMark';
 import { HelperDrawer } from './components/HelperDrawer';
+import { AICookingCompanion } from './components/AICookingCompanion';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { HomePage } from './pages/HomePage';
 import { WorldDishesPage } from './pages/WorldDishesPage';
+import { WorldChallengePage } from './pages/WorldChallengePage';
 import { CountriesPage } from './pages/CountriesPage';
 import { RecipeDetailPage } from './pages/RecipeDetailPage';
 import {
@@ -98,6 +105,11 @@ const STORAGE_KEYS = {
   notifPrefs: 'mh_notif_prefs_v1',
   users: 'mh_users_v1',
   currentUserId: 'mh_current_user_v1',
+  photoSubmissions: 'mh_photo_submissions_v1',
+  rewardClaims: 'mh_reward_claims_v1',
+  securityEvents: 'mh_security_events_v1',
+  sessions: 'mh_sessions_v1',
+  customRecipes: 'mh_custom_catalog_v1',
 };
 
 const INITIAL_NOTIFICATIONS: NotificationItem[] = [
@@ -128,6 +140,7 @@ const INITIAL_PREFS: NotificationPrefs = {
 };
 
 const KITCHEN_SUBNAV: { page: AppPage; label: string }[] = [
+  { page: 'challenge', label: 'World Challenge' },
   { page: 'world-dishes', label: 'World Dishes' },
   { page: 'pantry', label: "What's in My Kitchen?" },
   { page: 'snap', label: 'Snap & Cook' },
@@ -150,6 +163,10 @@ export default function App() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [helperOpen, setHelperOpen] = useState(false);
   const [helperRecipe, setHelperRecipe] = useState<Recipe | null>(null);
+  const [companionState, setCompanionState] = useState<{
+    recipe: Recipe;
+    challengeMode: boolean;
+  } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [serviceStatus, setServiceStatus] = useState<ServiceStatus | null>(null);
 
@@ -218,6 +235,26 @@ export default function App() {
   const [currentUserId, setCurrentUserId] = useState<string | null>(() =>
     loadJson<string | null>(STORAGE_KEYS.currentUserId, null)
   );
+  const [photoSubmissions, setPhotoSubmissions] = useState<PhotoSubmission[]>(() =>
+    loadJson<PhotoSubmission[]>(STORAGE_KEYS.photoSubmissions, [])
+  );
+  const [rewardClaims, setRewardClaims] = useState<RewardClaim[]>(() =>
+    loadJson<RewardClaim[]>(STORAGE_KEYS.rewardClaims, [])
+  );
+  const [securityEvents, setSecurityEvents] = useState<SecurityEvent[]>(() =>
+    loadJson<SecurityEvent[]>(STORAGE_KEYS.securityEvents, [])
+  );
+  const [sessions, setSessions] = useState<SessionDevice[]>(() =>
+    loadJson<SessionDevice[]>(STORAGE_KEYS.sessions, [])
+  );
+  const [customRecipes, setCustomRecipes] = useState<Recipe[]>(() =>
+    loadJson<Recipe[]>(STORAGE_KEYS.customRecipes, [])
+  );
+
+  const combinedRecipes = useMemo(
+    () => [...customRecipes, ...ALL_RECIPES],
+    [customRecipes]
+  );
 
   const currentUser = useMemo(
     () => users.find((u) => u.id === currentUserId) ?? null,
@@ -256,6 +293,25 @@ export default function App() {
   useEffect(() => saveJson(STORAGE_KEYS.notifPrefs, notifPrefs), [notifPrefs]);
   useEffect(() => saveJson(STORAGE_KEYS.users, users), [users]);
   useEffect(() => saveJson(STORAGE_KEYS.currentUserId, currentUserId), [currentUserId]);
+  useEffect(() => saveJson(STORAGE_KEYS.photoSubmissions, photoSubmissions), [photoSubmissions]);
+  useEffect(() => saveJson(STORAGE_KEYS.rewardClaims, rewardClaims), [rewardClaims]);
+  useEffect(() => saveJson(STORAGE_KEYS.securityEvents, securityEvents), [securityEvents]);
+  useEffect(() => saveJson(STORAGE_KEYS.sessions, sessions), [sessions]);
+  useEffect(() => saveJson(STORAGE_KEYS.customRecipes, customRecipes), [customRecipes]);
+
+  // Enforce session expiration check on mount
+  useEffect(() => {
+    if (!currentUserId) return;
+    const active = sessions.find((s) => s.userId === currentUserId && s.current && !s.revokedAt);
+    if (active && new Date(active.expiresAt).getTime() < Date.now()) {
+      setCurrentUserId(null);
+      setSessions((prev) =>
+        prev.map((s) => (s.id === active.id ? { ...s, revokedAt: new Date().toISOString() } : s))
+      );
+      showToast('Session expired after 24 hours. Please sign in again.');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     fetch('/api/status')
@@ -318,10 +374,52 @@ export default function App() {
   }, [reviews]);
 
   const activeRecipe = selectedRecipeId
-    ? ALL_RECIPES.find((r) => r.id === selectedRecipeId) ?? null
+    ? combinedRecipes.find((r) => r.id === selectedRecipeId) ?? null
     : null;
 
   const isKitchenSubPage = KITCHEN_SUBNAV.some((k) => k.page === page);
+
+  const pushNotification = (category: NotificationItem['category'], title: string, body: string) => {
+    setNotifications((prev) => [
+      {
+        id: `n-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        category,
+        title,
+        body,
+        createdAt: new Date().toISOString().slice(0, 10),
+        read: false,
+      },
+      ...prev,
+    ]);
+  };
+
+  const recordSecurityEvent = (ev: Omit<SecurityEvent, 'id' | 'createdAt'>) => {
+    setSecurityEvents((prev) => [
+      {
+        ...ev,
+        id: `sec-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        createdAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
+      },
+      ...prev.slice(0, 199),
+    ]);
+  };
+
+  const startDeviceSession = (userId: string) => {
+    const now = new Date();
+    const exp = new Date(now.getTime() + SESSION_DURATION_MS);
+    setSessions((prev) => [
+      {
+        id: `sess-${Date.now()}`,
+        userId,
+        deviceLabel: getDeviceLabel(),
+        createdAt: now.toISOString().slice(0, 16).replace('T', ' '),
+        lastActiveAt: now.toISOString().slice(0, 16).replace('T', ' '),
+        expiresAt: exp.toISOString().slice(0, 16).replace('T', ' '),
+        current: true,
+      },
+      ...prev.map((s) => ({ ...s, current: false })),
+    ]);
+  };
 
   const handleMarkCooked = (recipe: Recipe, note?: string, photoDataUrl?: string) => {
     const stamp: PassportStamp = {
@@ -464,7 +562,7 @@ export default function App() {
         {page === 'home' && (
           <HomePage
             t={t}
-            recipes={ALL_RECIPES}
+            recipes={combinedRecipes}
             favorites={favorites}
             recentlyViewed={recentlyViewed}
             reviews={reviews}
@@ -483,7 +581,7 @@ export default function App() {
 
         {page === 'world-dishes' && (
           <WorldDishesPage
-            recipes={ALL_RECIPES}
+            recipes={combinedRecipes}
             favorites={favorites}
             lowDataMode={lowDataMode}
             onOpenRecipe={openRecipe}
@@ -494,9 +592,24 @@ export default function App() {
           />
         )}
 
+        {page === 'challenge' && (
+          <WorldChallengePage
+            recipes={combinedRecipes}
+            stamps={stamps}
+            lowDataMode={lowDataMode}
+            language={languageConfig}
+            serviceStatus={serviceStatus}
+            onStartCompanion={(recipe, isChallenge) =>
+              setCompanionState({ recipe, challengeMode: isChallenge })
+            }
+            onOpenRecipe={openRecipe}
+            onOpenCountry={(code) => navigate('country', code)}
+          />
+        )}
+
         {page === 'countries' && (
           <CountriesPage
-            recipes={ALL_RECIPES}
+            recipes={combinedRecipes}
             favorites={favorites}
             lowDataMode={lowDataMode}
             initialContinent={countryContinentParam}
@@ -569,12 +682,15 @@ export default function App() {
               setHelperRecipe(r);
               setHelperOpen(true);
             }}
+            onStartCompanion={(r) =>
+              setCompanionState({ recipe: r, challengeMode: false })
+            }
           />
         )}
 
         {page === 'explore' && (
           <ExploreWorldView
-            recipes={ALL_RECIPES}
+            recipes={combinedRecipes}
             onOpenCountry={(code) => navigate('country', code)}
             onOpenRecipe={openRecipe}
           />
@@ -582,7 +698,7 @@ export default function App() {
 
         {page === 'pantry' && (
           <PantryMatcherView
-            recipes={ALL_RECIPES}
+            recipes={combinedRecipes}
             favorites={favorites}
             lowDataMode={lowDataMode}
             onOpenRecipe={openRecipe}
@@ -600,7 +716,7 @@ export default function App() {
 
         {page === 'secret-book' && (
           <SecretRecipeBookView
-            recipes={ALL_RECIPES}
+            recipes={combinedRecipes}
             favorites={favorites}
             personalRecipes={personalRecipes}
             folders={folders}
@@ -649,7 +765,7 @@ export default function App() {
 
         {page === 'planner' && (
           <MealPlannerView
-            recipes={ALL_RECIPES}
+            recipes={combinedRecipes}
             mealPlan={mealPlan}
             onUpdateSlot={(day, meal, recipeId) => {
               setMealPlan((prev) => ({
@@ -670,7 +786,7 @@ export default function App() {
 
         {page === 'budget' && (
           <BudgetCookView
-            recipes={ALL_RECIPES}
+            recipes={combinedRecipes}
             language={languageConfig}
             serviceStatus={serviceStatus}
             onOpenRecipe={openRecipe}
@@ -686,7 +802,7 @@ export default function App() {
 
         {page === 'surprise' && (
           <SurpriseMeView
-            recipes={ALL_RECIPES}
+            recipes={combinedRecipes}
             favorites={favorites}
             lowDataMode={lowDataMode}
             onOpenRecipe={openRecipe}
@@ -745,13 +861,17 @@ export default function App() {
 
         {page === 'passport' && (
           <KitchenPassportView
-            recipes={ALL_RECIPES}
+            recipes={combinedRecipes}
             stamps={stamps}
+            photoSubmissions={photoSubmissions}
+            rewardClaims={rewardClaims}
+            currentUser={currentUser}
+            serviceStatus={serviceStatus}
             personalRecipeCount={personalRecipes.length}
             passportPublic={currentUser?.privacyPassportPublic ?? false}
             onTogglePrivacy={() => {
               if (!currentUser) {
-                showToast('Create a local profile in Account to update privacy');
+                showToast('Create a profile in Account to update privacy');
                 navigate('account');
                 return;
               }
@@ -764,7 +884,70 @@ export default function App() {
               );
             }}
             onAddStamp={handleMarkCooked}
+            onSubmitPhotoProof={(submission) => {
+              setPhotoSubmissions((prev) => [submission, ...prev]);
+              if (submission.verification.duplicateDetected) {
+                recordSecurityEvent({
+                  userId: submission.userId,
+                  email: currentUser?.email,
+                  eventType: 'duplicate_photo_blocked',
+                  severity: 'high',
+                  deviceLabel: getDeviceLabel(),
+                  details: `Duplicate SHA-256 photo detected for ${submission.recipeTitle} (${submission.countryName}).`,
+                });
+              } else if (submission.verification.suspiciousFlags.length > 0) {
+                recordSecurityEvent({
+                  userId: submission.userId,
+                  email: currentUser?.email,
+                  eventType: 'rapid_submission_flagged',
+                  severity: 'warning',
+                  deviceLabel: getDeviceLabel(),
+                  details: `Flagged photo proof for ${submission.recipeTitle}: ${submission.verification.suspiciousFlags[0]}`,
+                });
+              }
+              showToast('Photo proof queued for Admin review');
+            }}
+            onSubmitRewardClaim={(contactNote) => {
+              if (!currentUser) return;
+              const verifiedCount = new Set(
+                photoSubmissions
+                  .filter((s) => s.userId === currentUser.id && s.status === 'approved')
+                  .map((s) => s.countryCode)
+              ).size;
+              if (verifiedCount <= 100) {
+                showToast('More than 100 verified countries required.');
+                return;
+              }
+              if (rewardClaims.some((c) => c.userId === currentUser.id)) {
+                showToast('Duplicate claim blocked — you already submitted a claim.');
+                return;
+              }
+              const today = new Date().toISOString().slice(0, 10);
+              setRewardClaims((prev) => [
+                {
+                  id: `rw-${Date.now()}`,
+                  userId: currentUser.id,
+                  userName: currentUser.name,
+                  userEmail: currentUser.email,
+                  verifiedCount,
+                  rewardAmountEtb: 500,
+                  contactNote,
+                  status: 'pending',
+                  createdAt: today,
+                  updatedAt: today,
+                },
+                ...prev,
+              ]);
+              pushNotification(
+                'country',
+                '500 ETB Reward Application Received',
+                'Your claim is queued for manual Admin passport verification.'
+              );
+              showToast('500 ETB reward application submitted');
+            }}
             onOpenRecipe={openRecipe}
+            onOpenAccount={() => navigate('account')}
+            onOpenStatus={() => navigate('service-status')}
           />
         )}
 
@@ -812,6 +995,13 @@ export default function App() {
 
         {page === 'admin' && (
           <AdminDashboardView
+            currentUser={currentUser}
+            users={users}
+            allRecipes={combinedRecipes}
+            customRecipes={customRecipes}
+            photoSubmissions={photoSubmissions}
+            rewardClaims={rewardClaims}
+            securityEvents={securityEvents}
             releases={releases}
             pendingRecipes={personalRecipes}
             reports={reports}
@@ -820,17 +1010,7 @@ export default function App() {
               const item: MonthlyRelease = { ...rel, id: `rel-${Date.now()}` };
               setReleases((prev) => [item, ...prev]);
               if (rel.status === 'published' && notifPrefs.monthlyUpdates) {
-                setNotifications((prev) => [
-                  {
-                    id: `n-${Date.now()}`,
-                    category: 'monthly',
-                    title: `Fresh From Mom’s Kitchen — ${rel.month}`,
-                    body: rel.title,
-                    createdAt: rel.publishDate,
-                    read: false,
-                  },
-                  ...prev,
-                ]);
+                pushNotification('monthly', `Fresh From Mom’s Kitchen — ${rel.month}`, rel.title);
               }
               showToast('Monthly release saved');
             }}
@@ -846,6 +1026,88 @@ export default function App() {
               );
               showToast('Report marked resolved');
             }}
+            onReviewPhoto={(id, decision, adminNote) => {
+              const target = photoSubmissions.find((s) => s.id === id);
+              if (!target) return;
+              const today = new Date().toISOString().slice(0, 10);
+              setPhotoSubmissions((prev) =>
+                prev.map((s) =>
+                  s.id === id
+                    ? { ...s, status: decision, adminNote, reviewedAt: today, reviewedBy: currentUser?.name || 'Admin' }
+                    : s
+                )
+              );
+              pushNotification(
+                'country',
+                decision === 'approved'
+                  ? `Stamp Verified: ${target.countryName}`
+                  : `Photo Proof Rejected: ${target.countryName}`,
+                `${target.recipeTitle} — ${adminNote}`
+              );
+              showToast(decision === 'approved' ? 'Country stamp verified' : 'Photo submission rejected');
+            }}
+            onReviewReward={(id, status, paymentReference, adminNote) => {
+              const target = rewardClaims.find((c) => c.id === id);
+              if (!target) return;
+              if (target.status === 'paid') {
+                showToast('Paid reward claims are permanently locked and cannot be altered.');
+                return;
+              }
+              const trimmedRef = (paymentReference ?? '').trim();
+              if (status === 'paid' && !trimmedRef) {
+                showToast('Enter a verified external payout reference ID before marking Paid.');
+                return;
+              }
+              const today = new Date().toISOString().slice(0, 10);
+              setRewardClaims((prev) =>
+                prev.map((c) =>
+                  c.id === id
+                    ? {
+                        ...c,
+                        status,
+                        paymentReference: trimmedRef || c.paymentReference,
+                        adminNote,
+                        paidAt: status === 'paid' ? today : c.paidAt,
+                        updatedAt: today,
+                      }
+                    : c
+                )
+              );
+              pushNotification(
+                'monthly',
+                `Reward Claim Updated: ${status.toUpperCase()}`,
+                status === 'paid'
+                  ? `One-time 500 ETB reward marked paid (Ref: ${trimmedRef}). Account is now permanently closed to further claims.`
+                  : adminNote || 'Check your Passport Rewards Dashboard.'
+              );
+              showToast(`Reward claim marked ${status}`);
+            }}
+            onAddCatalogRecipe={(recipe) => {
+              setCustomRecipes((prev) => [recipe, ...prev]);
+              showToast(`Added ${recipe.title} to Global Catalog`);
+            }}
+            onDeleteCatalogRecipe={(id) => {
+              setCustomRecipes((prev) => prev.filter((r) => r.id !== id));
+              showToast('Catalog recipe removed');
+            }}
+            onToggleUserAdmin={(userId) => {
+              setUsers((prev) =>
+                prev.map((u) =>
+                  u.id === userId
+                    ? { ...u, isAdmin: !u.isAdmin, role: !u.isAdmin ? 'admin' : 'member' }
+                    : u
+                )
+              );
+              recordSecurityEvent({
+                userId,
+                eventType: 'role_updated',
+                severity: 'warning',
+                deviceLabel: getDeviceLabel(),
+                details: `Admin toggled role permissions for user ${userId}`,
+              });
+              showToast('User role updated');
+            }}
+            onOpenAccount={() => navigate('account')}
           />
         )}
 
@@ -853,27 +1115,86 @@ export default function App() {
           <AccountView
             currentUser={currentUser}
             users={users}
+            sessions={sessions}
+            securityEvents={securityEvents}
             serviceStatus={serviceStatus}
             onLogin={(u) => {
+              setUsers((prev) => (prev.some((x) => x.id === u.id) ? prev : [...prev, u]));
               setCurrentUserId(u.id);
+              startDeviceSession(u.id);
+              recordSecurityEvent({
+                userId: u.id,
+                email: u.email,
+                eventType: 'login_success',
+                severity: 'info',
+                deviceLabel: getDeviceLabel(),
+                details: `Signed in successfully (${u.authMode === 'supabase' ? 'Supabase' : 'Local'})`,
+              });
               showToast(`Welcome back, ${u.name}`);
             }}
             onRegister={(u) => {
               setUsers((prev) => [...prev, u]);
               setCurrentUserId(u.id);
-              showToast('Local profile created');
+              startDeviceSession(u.id);
+              recordSecurityEvent({
+                userId: u.id,
+                email: u.email,
+                eventType: 'login_success',
+                severity: 'info',
+                deviceLabel: getDeviceLabel(),
+                details: 'Account created and signed in.',
+              });
+              showToast('Account created');
             }}
             onUpdateProfile={(u) => {
               setUsers((prev) => prev.map((x) => (x.id === u.id ? u : x)));
             }}
             onLogout={() => {
+              setSessions((prev) =>
+                prev.map((s) => (s.userId === currentUserId && s.current ? { ...s, revokedAt: new Date().toISOString() } : s))
+              );
               setCurrentUserId(null);
-              showToast('Signed out');
+              showToast('Signed out of current device');
             }}
-            onDeleteAccount={(id) => {
-              setUsers((prev) => prev.filter((u) => u.id !== id));
+            onLogoutAll={() => {
+              if (currentUserId) {
+                setSessions((prev) =>
+                  prev.map((s) => (s.userId === currentUserId ? { ...s, revokedAt: new Date().toISOString(), current: false } : s))
+                );
+                recordSecurityEvent({
+                  userId: currentUserId,
+                  email: currentUser?.email,
+                  eventType: 'logout_all',
+                  severity: 'info',
+                  deviceLabel: getDeviceLabel(),
+                  details: 'Revoked all active device sessions.',
+                });
+              }
               setCurrentUserId(null);
-              showToast('Local account deleted');
+              showToast('Signed out from all devices');
+            }}
+            onRevokeSession={(sessionId) => {
+              setSessions((prev) =>
+                prev.map((s) => (s.id === sessionId ? { ...s, revokedAt: new Date().toISOString(), current: false } : s))
+              );
+              showToast('Device session revoked');
+            }}
+            onRecordSecurityEvent={recordSecurityEvent}
+            onDeleteAccount={(id) => {
+              const victim = users.find((u) => u.id === id);
+              setUsers((prev) => prev.filter((u) => u.id !== id));
+              setPhotoSubmissions((prev) => prev.filter((s) => s.userId !== id));
+              setRewardClaims((prev) => prev.filter((c) => c.userId !== id));
+              setSessions((prev) => prev.filter((s) => s.userId !== id));
+              recordSecurityEvent({
+                email: victim?.email,
+                eventType: 'account_deleted',
+                severity: 'warning',
+                deviceLabel: getDeviceLabel(),
+                details: 'User deleted account and private photo proof records.',
+              });
+              setCurrentUserId(null);
+              showToast('Account and private data deleted');
             }}
             onOpenStatus={() => navigate('service-status')}
           />
@@ -903,6 +1224,7 @@ export default function App() {
 
             <div className="space-y-2 text-xs">
               <p className="font-semibold text-neutral-900 dark:text-neutral-100">Discover</p>
+              <button type="button" onClick={() => navigate('challenge')} className="block text-neutral-600 hover:underline dark:text-neutral-400">Around the World Challenge</button>
               <button type="button" onClick={() => navigate('world-dishes')} className="block text-neutral-600 hover:underline dark:text-neutral-400">Explore World Dishes</button>
               <button type="button" onClick={() => navigate('countries')} className="block text-neutral-600 hover:underline dark:text-neutral-400">Countries Directory</button>
               <button type="button" onClick={() => navigate('explore')} className="block text-neutral-600 hover:underline dark:text-neutral-400">Explore the World</button>
@@ -1041,6 +1363,7 @@ export default function App() {
             {/* All Sections */}
             <div className="mt-5 space-y-1 text-sm">
               {[
+                { page: 'challenge' as AppPage, label: 'World Cooking Challenge', icon: Compass },
                 { page: 'world-dishes' as AppPage, label: 'Explore World Dishes', icon: Globe },
                 { page: 'passport' as AppPage, label: 'Kitchen Passport', icon: Compass },
                 { page: 'secret-book' as AppPage, label: "Mom's Secret Recipe Book", icon: BookOpen },
@@ -1092,6 +1415,24 @@ export default function App() {
         serviceStatus={serviceStatus}
         onOpenStatus={() => navigate('service-status')}
       />
+
+      {/* AI Cooking Companion Full-Screen Studio */}
+      {companionState && (
+        <AICookingCompanion
+          recipe={companionState.recipe}
+          language={languageConfig}
+          serviceStatus={serviceStatus}
+          challengeMode={companionState.challengeMode}
+          onChangeLanguage={(nextCode) => {
+            setLang(nextCode);
+            showToast('Companion language updated');
+          }}
+          onClose={() => setCompanionState(null)}
+          onComplete={(completedRecipe) => {
+            handleMarkCooked(completedRecipe, companionState.challengeMode ? 'Completed Around the World Cooking Challenge' : undefined);
+          }}
+        />
+      )}
 
       {/* Offline Status Banner */}
       {!isOnline && (

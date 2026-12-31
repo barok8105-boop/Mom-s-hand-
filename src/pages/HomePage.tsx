@@ -416,6 +416,33 @@ export const HomePage: React.FC<HomePageProps> = ({
         </div>
       </section>
 
+      {/* Around the World Cooking Challenge Banner */}
+      <section className="rounded-3xl border border-neutral-950 bg-neutral-950 px-6 py-10 text-white sm:px-12 sm:py-12 dark:border-neutral-700 dark:bg-neutral-900">
+        <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-center">
+          <div className="max-w-2xl">
+            <p className="font-mono text-xs tracking-widest uppercase text-neutral-400">
+              Interactive Globe · AI Cooking Companion
+            </p>
+            <h2 className="mt-2 font-serif text-3xl font-medium tracking-tight sm:text-4xl">
+              Around the World Cooking Challenge
+            </h2>
+            <p className="mt-3 text-sm leading-relaxed text-neutral-300">
+              Press Surprise Me to spin the globe to a random country, discover its traditional dish, and let our multilingual AI Cooking Companion guide you step by step with natural voice instructions.
+            </p>
+          </div>
+          <div className="flex shrink-0 flex-wrap gap-3">
+            <button
+              type="button"
+              onClick={() => onNavigate('challenge')}
+              className="inline-flex h-12 items-center gap-2 rounded-xl bg-white px-6 text-sm font-medium text-neutral-950 transition hover:bg-neutral-200"
+            >
+              <Shuffle className="h-4 w-4" />
+              Open World Challenge
+            </button>
+          </div>
+        </div>
+      </section>
+
       {/* Daily Featured Recipe Split */}
       {dailyFeatured && (
         <section className="grid items-stretch overflow-hidden rounded-3xl border border-neutral-200 bg-neutral-50 lg:grid-cols-2 dark:border-neutral-800 dark:bg-neutral-900/60">
