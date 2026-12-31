@@ -19,8 +19,9 @@ import {
   ServiceStatus,
 } from '../types';
 import { CONTINENTS, COUNTRIES } from '../data/countries';
+import { getTraditionalDishesForCountry } from '../data/worldTraditionalDishes';
 import { countryCodeToFlag } from '../lib/flags';
-import { InteractiveWorldGlobe } from '../components/InteractiveWorldGlobe';
+import { EarthPassportGlobe } from '../components/EarthPassportGlobe';
 import { RecipeVisual } from '../components/RecipeVisual';
 
 interface WorldChallengePageProps {
@@ -210,13 +211,19 @@ export const WorldChallengePage: React.FC<WorldChallengePageProps> = ({
 
       {/* Main Challenge Split: Globe + Selected Country & Traditional Dish */}
       <section className="grid items-start gap-10 lg:grid-cols-12">
-        {/* Left: Interactive 3D Globe */}
-        <div className="rounded-3xl border border-neutral-200 bg-neutral-50 p-6 lg:col-span-5 dark:border-neutral-800 dark:bg-neutral-900/50">
-          <InteractiveWorldGlobe
+        {/* Left: Interactive 3D Earth Globe */}
+        <div className="rounded-3xl border border-neutral-200 bg-neutral-50 p-4 sm:p-6 lg:col-span-5 dark:border-neutral-800 dark:bg-neutral-900/50">
+          <EarthPassportGlobe
             countries={COUNTRIES}
             curatedCodes={curatedCodes}
+            completedCodes={completedCountryCodes}
             selectedCountry={selectedCountry}
             spinning={spinning}
+            darkTheme={
+              typeof document !== 'undefined' &&
+              document.documentElement.classList.contains('dark')
+            }
+            heightClass="h-[360px] sm:h-[400px]"
             onSelectCountry={(c) => selectCountryAndDish(c, false)}
           />
 
@@ -419,9 +426,24 @@ export const WorldChallengePage: React.FC<WorldChallengePageProps> = ({
           ) : (
             <div className="space-y-4 rounded-3xl border border-neutral-200 p-7 dark:border-neutral-800">
               <p className="text-sm leading-relaxed text-neutral-600 dark:text-neutral-300">
-                {selectedCountry.name} is part of our 196-country world directory, with pantry staples including{' '}
-                <strong>{selectedCountry.staples.join(', ')}</strong>. We do not have a pre-published starter recipe from {selectedCountry.name} yet.
+                {selectedCountry.name} is included with <strong>5 authentic traditional dishes</strong> below and pantry staples including{' '}
+                <strong>{selectedCountry.staples.join(', ')}</strong>.
               </p>
+
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                {getTraditionalDishesForCountry(selectedCountry.code).map((dish) => (
+                  <div
+                    key={dish.name}
+                    className="rounded-xl border border-neutral-200 bg-neutral-50 p-3 text-xs dark:border-neutral-800 dark:bg-neutral-900/50"
+                  >
+                    <p className="font-medium text-neutral-950 dark:text-neutral-50">{dish.name}</p>
+                    <p className="text-[10px] text-neutral-500">{dish.category} · {dish.difficulty}</p>
+                    <p className="mt-1 text-[11px] leading-relaxed text-neutral-600 dark:text-neutral-400">
+                      {dish.note}
+                    </p>
+                  </div>
+                ))}
+              </div>
 
               <div className="flex flex-wrap gap-3">
                 <button

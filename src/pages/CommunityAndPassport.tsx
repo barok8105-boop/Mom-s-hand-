@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Award, Flag, Globe, Lock, ShieldCheck, Upload } from 'lucide-react';
+import { Award, Flag, Globe, Lock, Search, ShieldCheck, Shuffle, Upload } from 'lucide-react';
 import {
   CommunityChallenge,
   Continent,
@@ -9,8 +9,13 @@ import {
 } from '../types';
 import { ACHIEVEMENT_BADGES } from '../data/seedContent';
 import { COUNTRIES } from '../data/countries';
-import { InteractiveWorldGlobe } from '../components/InteractiveWorldGlobe';
+import {
+  getTotalTraditionalDishCount,
+  getTraditionalDishesForCountry,
+} from '../data/worldTraditionalDishes';
+import { EarthPassportGlobe } from '../components/EarthPassportGlobe';
 import { countryCodeToFlag } from '../lib/flags';
+import { getUnlockedCountryColor } from '../lib/isoNumeric';
 import {
   OFFICIAL_REWARD_AMOUNT_ETB,
   OFFICIAL_REWARD_MIN_COUNTRIES,
@@ -270,6 +275,7 @@ export const KitchenPassportView: React.FC<{
   const [destSearch, setDestSearch] = useState('');
   const [destFilter, setDestFilter] = useState<'all' | 'verified' | 'pending' | 'locked'>('all');
   const [contFilter, setContFilter] = useState<'All' | Continent>('All');
+  const [globeSpinning, setGlobeSpinning] = useState(false);
   const [rewardContactNote, setRewardContactNote] = useState('');
   const [rewardSubmitting, setRewardSubmitting] = useState(false);
   const [rewardMsg, setRewardMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
@@ -334,10 +340,41 @@ export const KitchenPassportView: React.FC<{
       if (destFilter === 'verified' && !isVer) return false;
       if (destFilter === 'pending' && !isPend) return false;
       if (destFilter === 'locked' && (isVer || isPend)) return false;
-      if (q && !c.name.toLowerCase().includes(q) && !c.region.toLowerCase().includes(q)) return false;
+      if (q) {
+        const dishHit = getTraditionalDishesForCountry(c.code).some((d) =>
+          d.name.toLowerCase().includes(q)
+        );
+        if (
+          !c.name.toLowerCase().includes(q) &&
+          !c.region.toLowerCase().includes(q) &&
+          !c.continent.toLowerCase().includes(q) &&
+          !c.code.toLowerCase().includes(q) &&
+          !dishHit
+        ) {
+          return false;
+        }
+      }
       return true;
     });
   }, [destSearch, destFilter, contFilter, verifiedCodes, pendingCodes]);
+
+  const activeTraditionalDishes = useMemo(
+    () => getTraditionalDishesForCountry(activeCountry.code),
+    [activeCountry.code]
+  );
+
+  const totalTraditionalDishes = useMemo(() => getTotalTraditionalDishCount(), []);
+
+  const handleSurpriseCountry = () => {
+    const locked = COUNTRIES.filter((c) => !verifiedCodes.has(c.code));
+    const pool = locked.length > 0 ? locked : COUNTRIES;
+    const pick = pool[Math.floor(Math.random() * pool.length)];
+    if (!pick) return;
+    setSelectedCountryCode(pick.code);
+    setSelectedRecipeId('');
+    setGlobeSpinning(true);
+    window.setTimeout(() => setGlobeSpinning(false), 1200);
+  };
 
   const myRewardClaim = useMemo(
     () => rewardClaims.find((c) => c.userId === myUserId) ?? null,
@@ -345,6 +382,8 @@ export const KitchenPassportView: React.FC<{
   );
 
   const verifiedCount = verifiedCodes.size;
+  const worldProgressPct =
+    COUNTRIES.length > 0 ? Math.round((verifiedCount / COUNTRIES.length) * 1000) / 10 : 0;
   const progressToward101 = Math.min(verifiedCount, OFFICIAL_REWARD_MIN_COUNTRIES);
   const remainingCountries = Math.max(0, OFFICIAL_REWARD_MIN_COUNTRIES - verifiedCount);
   const rewardEligible = verifiedCount >= OFFICIAL_REWARD_MIN_COUNTRIES;
@@ -531,16 +570,26 @@ export const KitchenPassportView: React.FC<{
     <div className="space-y-10 pb-20">
       <header className="flex flex-wrap items-end justify-between gap-4 border-b border-neutral-200 pb-6 dark:border-neutral-800">
         <div>
-          <p className="text-xs text-neutral-500">
-            {verifiedCount} verified · {pendingCodes.size} pending review · {COUNTRIES.length} destinations
+          <p className="text-xs font-mono uppercase tracking-widest text-neutral-500">
+            {COUNTRIES.length} countries · {totalTraditionalDishes} authentic traditional dishes · {unlockedContinents.size}/6 continents unlocked
           </p>
-          <h1 className="mt-1 font-serif text-4xl font-medium">Digital World Food Passport</h1>
+          <h1 className="mt-1.5 font-serif text-4xl font-medium sm:text-5xl">
+            Digital World Food Passport
+          </h1>
           <p className="mt-2 max-w-2xl text-sm text-neutral-600 dark:text-neutral-400">
-            Cook traditional dishes from every nation, upload photo proof for AI-assisted screening and human admin verification, unlock country stamps, and track World Food Explorer rewards.
+            Rotate the 3D Earth, select any nation to explore 5+ traditional dishes, complete virtual cooking challenges from your kitchen, and light up unlocked countries in vibrant color while locked countries stay gray.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleSurpriseCountry}
+            className="inline-flex h-10 items-center gap-2 rounded-lg bg-neutral-950 px-4 text-xs font-medium text-white transition hover:opacity-90 dark:bg-neutral-100 dark:text-neutral-950"
+          >
+            <Shuffle className={`h-3.5 w-3.5 ${globeSpinning ? 'animate-spin' : ''}`} />
+            Surprise Me
+          </button>
           <button
             type="button"
             onClick={onTogglePrivacy}
@@ -552,29 +601,35 @@ export const KitchenPassportView: React.FC<{
         </div>
       </header>
 
-      {/* Honest Global Database & Private Storage Status Bar */}
-      <div className="grid gap-3 md:grid-cols-2">
-        <div className="rounded-2xl border border-neutral-200 bg-neutral-50 p-4 text-xs dark:border-neutral-800 dark:bg-neutral-900/50">
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-medium text-neutral-900 dark:text-neutral-100">
-              Global Food Catalog Progress
+      {/* World Passport Progress Percentage & Catalog Summary */}
+      <div className="grid gap-3 md:grid-cols-3">
+        <div className="rounded-2xl border border-neutral-200 bg-neutral-50 p-4 text-xs md:col-span-2 dark:border-neutral-800 dark:bg-neutral-900/50">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-semibold text-neutral-950 dark:text-neutral-100">
+              World Passport Progress
             </span>
-            <span className="font-mono tabular-nums text-neutral-600 dark:text-neutral-400">
-              {recipes.length} / 975 verified target ({coveragePct}%)
+            <span className="font-mono text-sm font-semibold tabular-nums text-neutral-950 dark:text-neutral-50">
+              {worldProgressPct}% ({verifiedCount} / {COUNTRIES.length} countries unlocked)
             </span>
           </div>
-          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-neutral-200 dark:bg-neutral-800">
-            <div className="h-full bg-neutral-950 dark:bg-neutral-100" style={{ width: `${Math.max(2, coveragePct)}%` }} />
+          <div className="mt-2.5 h-2.5 w-full overflow-hidden rounded-full bg-neutral-200 dark:bg-neutral-800">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-emerald-500 via-teal-500 to-sky-500 transition-all duration-700"
+              style={{ width: `${Math.max(verifiedCount > 0 ? 2 : 0, worldProgressPct)}%` }}
+            />
           </div>
-          <p className="mt-2 text-neutral-600 dark:text-neutral-400">
-            {curatedCodes.size} countries currently have published human-authored recipes. Mom’s Hand never fabricates dishes or fake photos to inflate counts; admins can expand the archive via the Admin Catalog.
-          </p>
+          <div className="mt-2.5 flex flex-wrap gap-x-5 gap-y-1 text-[11px] text-neutral-600 dark:text-neutral-400">
+            <span><strong>{verifiedCount}</strong> colorful stamps unlocked</span>
+            <span><strong>{pendingCodes.size}</strong> pending review</span>
+            <span><strong>{COUNTRIES.length - verifiedCount}</strong> gray locked</span>
+            <span><strong>{totalTraditionalDishes}</strong> dishes across {COUNTRIES.length} countries</span>
+          </div>
         </div>
 
         <div className="rounded-2xl border border-neutral-200 bg-neutral-50 p-4 text-xs dark:border-neutral-800 dark:bg-neutral-900/50">
           <div className="flex items-center justify-between gap-2">
             <span className="font-medium text-neutral-900 dark:text-neutral-100">
-              Photo Storage & Verification Mode
+              Verification &amp; Storage
             </span>
             <button type="button" onClick={onOpenStatus} className="underline underline-offset-2 text-neutral-600 dark:text-neutral-400">
               Setup status
@@ -583,7 +638,7 @@ export const KitchenPassportView: React.FC<{
           <p className="mt-2 text-neutral-600 dark:text-neutral-400">
             {serviceStatus?.supabaseConfigured
               ? 'Connected to Supabase private bucket (`food-proof-photos`) with owner/admin signed access.'
-              : 'Local preview mode: uploaded proof photos stay inside this browser and are screened by our server SHA-256 duplicate check + Gemini AI (if configured) before Admin review. Connect Supabase for encrypted cross-device storage.'}
+              : 'Local preview mode: proof photos stay in this browser and undergo SHA-256 duplicate screening + AI check before Admin approval.'}
           </p>
         </div>
       </div>
@@ -635,111 +690,199 @@ export const KitchenPassportView: React.FC<{
         ))}
       </div>
 
-      {/* Tab 1: Interactive World Globe + All 196 Country Destinations */}
+      {/* Tab 1: Large Interactive 3D Earth Globe + All World Destinations */}
       {passportTab === 'map' && (
         <div className="space-y-8">
-          <div className="grid gap-8 rounded-3xl border border-neutral-200 bg-neutral-50 p-6 lg:grid-cols-12 dark:border-neutral-800 dark:bg-neutral-900/50">
-            <div className="lg:col-span-5">
-              <InteractiveWorldGlobe
+          <div className="grid items-start gap-6 lg:grid-cols-12">
+            {/* Large 3D Earth Globe Centerpiece */}
+            <div className="space-y-3 lg:col-span-7">
+              <EarthPassportGlobe
                 countries={COUNTRIES}
                 curatedCodes={curatedCodes}
                 completedCodes={verifiedCodes}
                 pendingCodes={pendingCodes}
                 selectedCountry={activeCountry}
-                spinning={false}
+                spinning={globeSpinning}
+                darkTheme={
+                  typeof document !== 'undefined' &&
+                  document.documentElement.classList.contains('dark')
+                }
+                heightClass="h-[460px] sm:h-[540px] lg:h-[600px]"
                 onSelectCountry={(c) => {
                   setSelectedCountryCode(c.code);
                   setSelectedRecipeId('');
                 }}
               />
-              <div className="mt-4 flex flex-wrap justify-center gap-4 text-[11px] text-neutral-600 dark:text-neutral-400">
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-full bg-emerald-600 dark:bg-emerald-400" /> Verified ({verifiedCount})
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-full bg-amber-500 dark:bg-amber-400" /> Pending ({pendingCodes.size})
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-full border border-neutral-900 bg-white dark:border-neutral-200 dark:bg-neutral-950" /> Locked ({COUNTRIES.length - verifiedCount - pendingCodes.size})
-                </span>
+              <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-neutral-500 dark:text-neutral-400">
+                <span>Drag to rotate · Scroll/pinch to zoom · Click any country directly on the 3D Earth</span>
+                <span>{coveragePct}% full step-by-step recipe archive · 5 traditional dishes listed per country</span>
               </div>
             </div>
 
-            <div className="flex flex-col justify-between space-y-5 lg:col-span-7">
-              <div>
-                <p className="text-xs font-mono uppercase tracking-widest text-neutral-500">
-                  {activeCountry.continent} · {activeCountry.region}
-                </p>
-                <h2 className="mt-1 font-serif text-3xl font-medium">
-                  {countryCodeToFlag(activeCountry.code)} {activeCountry.name}
-                </h2>
-                <p className="mt-2 text-sm text-neutral-600 dark:text-neutral-400">
-                  {activeCountry.description}
-                </p>
+            {/* Selected Country Spotlight & 5+ Traditional Dishes */}
+            <div className="flex flex-col space-y-5 rounded-3xl border border-neutral-200 bg-neutral-50 p-6 lg:col-span-5 dark:border-neutral-800 dark:bg-neutral-900/50">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="text-xs font-mono uppercase tracking-widest text-neutral-500">
+                    {activeCountry.continent} · {activeCountry.region}
+                  </p>
+                  <h2 className="mt-1 flex items-center gap-2.5 font-serif text-3xl font-medium">
+                    <span className="text-3xl" aria-hidden="true">{countryCodeToFlag(activeCountry.code)}</span>
+                    <span>{activeCountry.name}</span>
+                  </h2>
+                </div>
                 {verifiedByCountry.has(activeCountry.code) ? (
-                  <div className="mt-4 rounded-xl border border-emerald-300 bg-emerald-50 p-4 text-xs text-emerald-950 dark:border-emerald-900 dark:bg-emerald-950/35 dark:text-emerald-200">
-                    <p className="font-semibold">Stamp Verified · {verifiedByCountry.get(activeCountry.code)!.reviewedAt || verifiedByCountry.get(activeCountry.code)!.submittedAt}</p>
-                    <p className="mt-1">Dish: {verifiedByCountry.get(activeCountry.code)!.recipeTitle}</p>
-                  </div>
+                  <span
+                    className="shrink-0 rounded-lg px-2.5 py-1 text-[10px] font-mono uppercase font-semibold text-white"
+                    style={{ backgroundColor: getUnlockedCountryColor(activeCountry.code) }}
+                  >
+                    Unlocked
+                  </span>
                 ) : pendingCodes.has(activeCountry.code) ? (
-                  <div className="mt-4 rounded-xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 dark:border-amber-900 dark:bg-amber-950/35 dark:text-amber-200">
-                    Photo proof submitted and awaiting human Admin verification.
-                  </div>
+                  <span className="shrink-0 rounded-lg bg-amber-500 px-2.5 py-1 text-[10px] font-mono uppercase font-semibold text-white">
+                    Pending
+                  </span>
                 ) : (
-                  <div className="mt-4 rounded-xl border border-neutral-200 bg-white p-4 text-xs text-neutral-600 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-400">
-                    Status: <strong>Locked</strong> — cook a traditional dish from {activeCountry.name} and upload photo proof to unlock this stamp.
-                  </div>
+                  <span className="shrink-0 rounded-lg border border-neutral-300 bg-neutral-200 px-2.5 py-1 text-[10px] font-mono uppercase text-neutral-700 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">
+                    Locked
+                  </span>
                 )}
               </div>
 
-              <div className="flex flex-wrap gap-3">
+              <p className="text-xs leading-relaxed text-neutral-600 dark:text-neutral-400">
+                {activeCountry.description}
+              </p>
+
+              {verifiedByCountry.has(activeCountry.code) ? (
+                <div className="rounded-xl border border-emerald-300 bg-emerald-50 p-3.5 text-xs text-emerald-950 dark:border-emerald-900 dark:bg-emerald-950/35 dark:text-emerald-200">
+                  <p className="font-semibold">
+                    Stamp Unlocked · {verifiedByCountry.get(activeCountry.code)!.reviewedAt || verifiedByCountry.get(activeCountry.code)!.submittedAt}
+                  </p>
+                  <p className="mt-0.5">Verified dish: {verifiedByCountry.get(activeCountry.code)!.recipeTitle}</p>
+                </div>
+              ) : pendingCodes.has(activeCountry.code) ? (
+                <div className="rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950 dark:border-amber-900 dark:bg-amber-950/35 dark:text-amber-200">
+                  Photo proof submitted and awaiting human Administrator review.
+                </div>
+              ) : null}
+
+              {/* At Least 5 Traditional Dishes per Country */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-700 dark:text-neutral-300">
+                    Traditional Dishes ({Math.max(countryRecipes.length, activeTraditionalDishes.length)})
+                  </h3>
+                  <span className="text-[10px] text-neutral-500">Pick one to cook virtually</span>
+                </div>
+
+                <div className="max-h-[290px] space-y-2 overflow-y-auto pr-1">
+                  {activeTraditionalDishes.map((dish) => {
+                    const matchedRecipe = countryRecipes.find(
+                      (r) =>
+                        r.title.toLowerCase().includes(dish.name.toLowerCase().split(' ')[0]) ||
+                        dish.name.toLowerCase().includes(r.title.toLowerCase().split(' ')[0])
+                    );
+                    return (
+                      <div
+                        key={dish.name}
+                        className="rounded-xl border border-neutral-200 bg-white p-3 text-xs transition hover:border-neutral-400 dark:border-neutral-800 dark:bg-neutral-950 dark:hover:border-neutral-600"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <p className="font-medium text-sm text-neutral-950 dark:text-neutral-50">
+                              {dish.name}
+                            </p>
+                            <p className="mt-0.5 text-[11px] text-neutral-500">
+                              {dish.category} · {dish.difficulty}
+                            </p>
+                          </div>
+                          <div className="flex shrink-0 gap-1.5">
+                            {matchedRecipe && (
+                              <button
+                                type="button"
+                                onClick={() => onOpenRecipe(matchedRecipe.id)}
+                                className="rounded-lg border border-neutral-300 px-2 py-1 text-[10px] font-medium hover:bg-neutral-100 dark:border-neutral-700 dark:hover:bg-neutral-900"
+                              >
+                                Recipe
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (matchedRecipe) {
+                                  setSelectedRecipeId(matchedRecipe.id);
+                                  setCustomDishName('');
+                                } else {
+                                  setSelectedRecipeId('__custom__');
+                                  setCustomDishName(dish.name);
+                                }
+                                setPassportTab('submit');
+                              }}
+                              className="rounded-lg bg-neutral-950 px-2 py-1 text-[10px] font-medium text-white dark:bg-neutral-100 dark:text-neutral-950"
+                            >
+                              Cook
+                            </button>
+                          </div>
+                        </div>
+                        <p className="mt-1.5 text-[11px] leading-relaxed text-neutral-600 dark:text-neutral-400">
+                          {dish.note}
+                        </p>
+                        <p className="mt-1 text-[10px] text-neutral-500">
+                          Key ingredients: {dish.keyIngredients.join(', ')}
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-2 pt-1">
                 <button
                   type="button"
                   onClick={() => setPassportTab('submit')}
-                  className="h-10 rounded-xl bg-neutral-950 px-5 text-xs font-medium text-white dark:bg-neutral-100 dark:text-neutral-950"
+                  className="h-10 flex-1 rounded-xl bg-neutral-950 px-4 text-xs font-medium text-white transition hover:opacity-90 dark:bg-neutral-100 dark:text-neutral-950"
                 >
-                  Submit Photo Proof for {activeCountry.name}
+                  Upload Proof for {activeCountry.name}
                 </button>
-                {countryRecipes[0] && (
-                  <button
-                    type="button"
-                    onClick={() => onOpenRecipe(countryRecipes[0].id)}
-                    className="h-10 rounded-xl border border-neutral-300 px-4 text-xs font-medium dark:border-neutral-700"
-                  >
-                    View {countryRecipes[0].title}
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={handleSurpriseCountry}
+                  className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-neutral-300 bg-white px-3.5 text-xs font-medium hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-950 dark:hover:bg-neutral-900"
+                >
+                  <Shuffle className="h-3.5 w-3.5" />
+                  Random
+                </button>
               </div>
-              <p className="text-[11px] text-neutral-500">
-                Continents unlocked (verified): {unlockedContinents.size} / 6
-              </p>
             </div>
           </div>
 
-          {/* Search & Filter All 196 Country Destinations */}
+          {/* Search & Filter All World Country Destinations */}
           <div className="space-y-4">
             <div className="flex flex-wrap items-center gap-3">
-              <input
-                type="search"
-                value={destSearch}
-                onChange={(e) => setDestSearch(e.target.value)}
-                placeholder="Search any of the 196 countries..."
-                className="h-10 flex-1 min-w-[220px] rounded-lg border border-neutral-300 bg-white px-3 text-sm dark:border-neutral-700 dark:bg-neutral-950"
-              />
+              <div className="relative flex-1 min-w-[240px]">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400" />
+                <input
+                  type="search"
+                  value={destSearch}
+                  onChange={(e) => setDestSearch(e.target.value)}
+                  placeholder="Search any country, region, or traditional dish..."
+                  className="h-10 w-full rounded-xl border border-neutral-300 bg-white pl-9 pr-3 text-sm dark:border-neutral-700 dark:bg-neutral-950"
+                />
+              </div>
               <select
                 value={destFilter}
                 onChange={(e) => setDestFilter(e.target.value as 'all' | 'verified' | 'pending' | 'locked')}
-                className="h-10 rounded-lg border border-neutral-300 bg-white px-3 text-xs dark:border-neutral-700 dark:bg-neutral-950"
+                className="h-10 rounded-xl border border-neutral-300 bg-white px-3 text-xs dark:border-neutral-700 dark:bg-neutral-950"
               >
-                <option value="all">All statuses</option>
-                <option value="verified">Verified stamps</option>
-                <option value="pending">Pending review</option>
-                <option value="locked">Locked</option>
+                <option value="all">All statuses ({COUNTRIES.length})</option>
+                <option value="verified">Unlocked colorful ({verifiedCount})</option>
+                <option value="pending">Pending review ({pendingCodes.size})</option>
+                <option value="locked">Locked gray ({COUNTRIES.length - verifiedCount - pendingCodes.size})</option>
               </select>
               <select
                 value={contFilter}
                 onChange={(e) => setContFilter(e.target.value as 'All' | Continent)}
-                className="h-10 rounded-lg border border-neutral-300 bg-white px-3 text-xs dark:border-neutral-700 dark:bg-neutral-950"
+                className="h-10 rounded-xl border border-neutral-300 bg-white px-3 text-xs dark:border-neutral-700 dark:bg-neutral-950"
               >
                 {(['All', 'Africa', 'Asia', 'Europe', 'North America', 'South America', 'Oceania'] as const).map((ct) => (
                   <option key={ct} value={ct}>{ct === 'All' ? 'All continents' : ct}</option>
@@ -747,10 +890,17 @@ export const KitchenPassportView: React.FC<{
               </select>
             </div>
 
+            <p className="text-[11px] text-neutral-500">
+              Showing {filteredCountries.length} of {COUNTRIES.length} countries — click any card to spin the 3D Earth straight to it.
+            </p>
+
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               {filteredCountries.map((c) => {
                 const approved = verifiedByCountry.get(c.code);
                 const isPend = pendingCodes.has(c.code);
+                const isActive = activeCountry.code === c.code;
+                const unlockedColor = getUnlockedCountryColor(c.code);
+                const dishCount = getTraditionalDishesForCountry(c.code).length;
                 return (
                   <button
                     key={c.code}
@@ -758,27 +908,51 @@ export const KitchenPassportView: React.FC<{
                     onClick={() => {
                       setSelectedCountryCode(c.code);
                       setSelectedRecipeId('');
-                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                      window.scrollTo({ top: 180, behavior: 'smooth' });
                     }}
-                    className={`rounded-xl border p-3.5 text-left transition ${
+                    className={`rounded-xl border p-3.5 text-left transition duration-200 hover:-translate-y-0.5 ${
+                      isActive
+                        ? 'ring-2 ring-neutral-950 dark:ring-neutral-100'
+                        : ''
+                    } ${
                       approved
-                        ? 'border-emerald-400 bg-emerald-50/70 dark:border-emerald-900 dark:bg-emerald-950/25'
+                        ? 'border-transparent text-neutral-950 dark:text-neutral-50'
                         : isPend
-                        ? 'border-amber-300 bg-amber-50/60 dark:border-amber-900 dark:bg-amber-950/25'
-                        : 'border-neutral-200 hover:border-neutral-400 dark:border-neutral-800 dark:hover:border-neutral-600'
+                        ? 'border-amber-300 bg-amber-50/70 dark:border-amber-900 dark:bg-amber-950/25'
+                        : 'border-neutral-200 bg-neutral-100/70 text-neutral-600 hover:border-neutral-400 dark:border-neutral-800 dark:bg-neutral-900/50 dark:text-neutral-400 dark:hover:border-neutral-600'
                     }`}
+                    style={
+                      approved
+                        ? {
+                            borderColor: unlockedColor,
+                            backgroundColor: `${unlockedColor}18`,
+                          }
+                        : undefined
+                    }
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <span className="text-lg">{countryCodeToFlag(c.code)}</span>
-                      <span className="font-mono text-[10px] uppercase tracking-wider text-neutral-500">
-                        {approved ? 'Verified' : isPend ? 'Pending' : 'Locked'}
+                      <span className="text-xl">{countryCodeToFlag(c.code)}</span>
+                      <span
+                        className="rounded px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wider"
+                        style={
+                          approved
+                            ? { backgroundColor: unlockedColor, color: '#ffffff' }
+                            : undefined
+                        }
+                      >
+                        {approved ? 'Unlocked' : isPend ? 'Pending' : 'Locked'}
                       </span>
                     </div>
-                    <p className="mt-1.5 font-medium text-sm">{c.name}</p>
-                    <p className="text-[11px] text-neutral-500">{c.continent}</p>
+                    <p className="mt-1.5 font-medium text-sm text-neutral-950 dark:text-neutral-50">
+                      {c.name}
+                    </p>
+                    <div className="mt-0.5 flex items-center justify-between text-[11px] text-neutral-500">
+                      <span>{c.continent}</span>
+                      <span>{dishCount} dishes</span>
+                    </div>
                     {approved && (
                       <div className="mt-2 space-y-1">
-                        <p className="truncate text-[11px] font-medium text-emerald-900 dark:text-emerald-200">
+                        <p className="truncate text-[11px] font-medium">
                           {approved.recipeTitle}
                         </p>
                         <p className="text-[10px] text-neutral-500">{approved.reviewedAt || approved.submittedAt}</p>
