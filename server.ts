@@ -26,18 +26,44 @@ function getSafeString(val: unknown, maxLen: number): string {
   return val.trim().slice(0, maxLen);
 }
 
+const FEEDBACK_RECIPIENT = 'barok8105@gmail.com';
+
+function isYouTubeConfigured(): boolean {
+  const key = process.env.YOUTUBE_API_KEY?.trim();
+  return Boolean(key && key.length > 5);
+}
+
+function getEmailDeliveryConfig(): { configured: boolean; provider: 'emailjs' | 'formsubmit' | 'none' } {
+  const ejService = process.env.EMAILJS_SERVICE_ID?.trim();
+  const ejTemplate = process.env.EMAILJS_TEMPLATE_ID?.trim();
+  const ejKey = process.env.EMAILJS_PUBLIC_KEY?.trim();
+  if (ejService && ejTemplate && ejKey) {
+    return { configured: true, provider: 'emailjs' };
+  }
+  if (process.env.FORMSUBMIT_ENABLED?.trim().toLowerCase() === 'true') {
+    return { configured: true, provider: 'formsubmit' };
+  }
+  return { configured: false, provider: 'none' };
+}
+
 app.get('/api/status', (_req: Request, res: Response) => {
   const aiConfigured = Boolean(
     process.env.GEMINI_API_KEY?.trim() &&
       process.env.GEMINI_API_KEY.trim() !== 'MY_GEMINI_API_KEY'
   );
+  const youtubeConfigured = isYouTubeConfigured();
+  const emailCfg = getEmailDeliveryConfig();
+
   res.json({
     aiConfigured,
     translationConfigured: aiConfigured,
     snapCookConfigured: aiConfigured,
+    youtubeConfigured,
     cloudDatabaseConfigured: false,
     cloudAuthConfigured: false,
-    emailServiceConfigured: false,
+    emailServiceConfigured: emailCfg.configured,
+    emailProvider: emailCfg.provider,
+    feedbackRecipient: FEEDBACK_RECIPIENT,
     storageMode: 'local_device',
     externalRequirements: [
       {
@@ -47,6 +73,22 @@ app.get('/api/status', (_req: Request, res: Response) => {
         note: aiConfigured
           ? 'Connected on the server via GEMINI_API_KEY.'
           : 'Add GEMINI_API_KEY in server environment secrets to activate live AI responses, dish photo recognition, and real-time recipe translation.',
+      },
+      {
+        name: 'YouTube Embedded Cooking Tutorials',
+        envVar: 'YOUTUBE_API_KEY',
+        configured: youtubeConfigured,
+        note: youtubeConfigured
+          ? 'Connected. Recipe pages search real embeddable YouTube cooking tutorials automatically.'
+          : 'Optional. Add YOUTUBE_API_KEY (YouTube Data API v3) to load embedded video search results automatically. Direct “Watch on YouTube” search links and manual YouTube URL embeds work right now.',
+      },
+      {
+        name: `Feedback Email Delivery (${FEEDBACK_RECIPIENT})`,
+        envVar: 'EMAILJS_SERVICE_ID / EMAILJS_TEMPLATE_ID / EMAILJS_PUBLIC_KEY or FORMSUBMIT_ENABLED=true',
+        configured: emailCfg.configured,
+        note: emailCfg.configured
+          ? `Connected via ${emailCfg.provider === 'emailjs' ? 'EmailJS' : 'FormSubmit'} delivering to ${FEEDBACK_RECIPIENT}.`
+          : `Not configured. Set EmailJS credentials (or FORMSUBMIT_ENABLED=true) in server environment variables to deliver feedback emails directly to ${FEEDBACK_RECIPIENT}. Until configured, messages are never falsely marked as emailed.`,
       },
       {
         name: 'Cloud Database & Cross-Device Sync',
@@ -68,6 +110,198 @@ app.get('/api/status', (_req: Request, res: Response) => {
       },
     ],
   });
+});
+
+app.get('/api/youtube/search', async (req: Request, res: Response) => {
+  const rawQuery = getSafeString(req.query.q, 140);
+  if (!rawQuery) {
+    res.status(400).json({ error: 'Query parameter q is required.' });
+    return;
+  }
+
+  const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(rawQuery)}`;
+  if (!isYouTubeConfigured()) {
+    res.json({
+      configured: false,
+      query: rawQuery,
+      searchUrl,
+      videos: [],
+      message:
+        'Automatic embedded video search requires YOUTUBE_API_KEY on the server. Use the Watch on YouTube link below or paste a real YouTube tutorial URL to watch inline.',
+    });
+    return;
+  }
+
+  try {
+    const apiKey = process.env.YOUTUBE_API_KEY!.trim();
+    const url = new URL('https://www.googleapis.com/youtube/v3/search');
+    url.searchParams.set('part', 'snippet');
+    url.searchParams.set('type', 'video');
+    url.searchParams.set('videoEmbeddable', 'true');
+    url.searchParams.set('safeSearch', 'strict');
+    url.searchParams.set('maxResults', '4');
+    url.searchParams.set('q', rawQuery);
+    url.searchParams.set('key', apiKey);
+
+    const ytRes = await fetch(url.toString());
+    if (!ytRes.ok) {
+      res.status(502).json({
+        configured: true,
+        query: rawQuery,
+        searchUrl,
+        videos: [],
+        message: 'Could not reach YouTube Data API right now. Use Watch on YouTube below.',
+      });
+      return;
+    }
+    const data = (await ytRes.json()) as {
+      items?: {
+        id?: { videoId?: string };
+        snippet?: {
+          title?: string;
+          channelTitle?: string;
+          publishedAt?: string;
+          thumbnails?: { medium?: { url?: string } };
+        };
+      }[];
+    };
+    const videos = (data.items ?? [])
+      .filter((item) => Boolean(item.id?.videoId))
+      .map((item) => ({
+        videoId: item.id!.videoId!,
+        title: item.snippet?.title ?? 'Cooking Tutorial',
+        channelTitle: item.snippet?.channelTitle ?? 'YouTube Creator',
+        publishedAt: item.snippet?.publishedAt?.slice(0, 10) ?? '',
+        thumbnailUrl: item.snippet?.thumbnails?.medium?.url ?? '',
+        watchUrl: `https://www.youtube.com/watch?v=${encodeURIComponent(item.id!.videoId!)}`,
+      }));
+
+    res.json({
+      configured: true,
+      query: rawQuery,
+      searchUrl,
+      videos,
+    });
+  } catch (err) {
+    console.error('YouTube search error:', err);
+    res.status(502).json({
+      configured: true,
+      query: rawQuery,
+      searchUrl,
+      videos: [],
+      message: 'Failed to search YouTube tutorials right now.',
+    });
+  }
+});
+
+app.post('/api/feedback/send', async (req: Request, res: Response) => {
+  const name = getSafeString(req.body?.name, 120);
+  const email = getSafeString(req.body?.email, 160);
+  const category = getSafeString(req.body?.category, 40) || 'feedback';
+  const subject = getSafeString(req.body?.subject, 160);
+  const message = getSafeString(req.body?.message, 3000);
+
+  if (!name || !email || !message || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    res.status(400).json({
+      delivered: false,
+      message: 'Please provide your name, a valid email address, and your message.',
+    });
+    return;
+  }
+
+  const emailCfg = getEmailDeliveryConfig();
+  if (!emailCfg.configured) {
+    res.status(503).json({
+      delivered: false,
+      configured: false,
+      recipient: FEEDBACK_RECIPIENT,
+      message: `Email delivery to ${FEEDBACK_RECIPIENT} is not configured on the server yet. Configure EmailJS (EMAILJS_SERVICE_ID, EMAILJS_TEMPLATE_ID, EMAILJS_PUBLIC_KEY) or set FORMSUBMIT_ENABLED=true in server environment variables. No email was sent.`,
+    });
+    return;
+  }
+
+  const fullSubject = `[Mom's Hand ${category.toUpperCase()}] ${subject || `Message from ${name}`}`;
+
+  try {
+    if (emailCfg.provider === 'emailjs') {
+      const ejRes = await fetch('https://api.emailjs.com/api/v1.0/email/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          service_id: process.env.EMAILJS_SERVICE_ID!.trim(),
+          template_id: process.env.EMAILJS_TEMPLATE_ID!.trim(),
+          user_id: process.env.EMAILJS_PUBLIC_KEY!.trim(),
+          template_params: {
+            to_email: FEEDBACK_RECIPIENT,
+            from_name: name,
+            from_email: email,
+            category,
+            subject: fullSubject,
+            message,
+          },
+        }),
+      });
+      if (!ejRes.ok) {
+        const text = await ejRes.text().catch(() => '');
+        console.error('EmailJS error:', ejRes.status, text);
+        res.status(502).json({
+          delivered: false,
+          configured: true,
+          message: `EmailJS rejected the delivery request (status ${ejRes.status}). Please verify your EmailJS template and keys.`,
+        });
+        return;
+      }
+      res.json({
+        delivered: true,
+        provider: 'EmailJS',
+        recipient: FEEDBACK_RECIPIENT,
+        message: `Your message has been delivered to ${FEEDBACK_RECIPIENT} via EmailJS.`,
+      });
+      return;
+    }
+
+    // FormSubmit AJAX delivery
+    const fsRes = await fetch(`https://formsubmit.co/ajax/${FEEDBACK_RECIPIENT}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        name,
+        email,
+        _replyto: email,
+        _subject: fullSubject,
+        category,
+        message,
+      }),
+    });
+    const fsData = (await fsRes.json().catch(() => ({}))) as { success?: string | boolean; message?: string };
+    if (!fsRes.ok || String(fsData.success).toLowerCase() === 'false') {
+      res.status(502).json({
+        delivered: false,
+        configured: true,
+        message:
+          fsData.message ||
+          `FormSubmit could not deliver to ${FEEDBACK_RECIPIENT}. If this is the first submission, confirm the activation email sent to ${FEEDBACK_RECIPIENT}.`,
+      });
+      return;
+    }
+
+    res.json({
+      delivered: true,
+      provider: 'FormSubmit',
+      recipient: FEEDBACK_RECIPIENT,
+      message: `Your message has been sent to ${FEEDBACK_RECIPIENT} via FormSubmit.`,
+    });
+  } catch (err) {
+    console.error('Feedback email delivery error:', err);
+    res.status(502).json({
+      delivered: false,
+      configured: true,
+      message: 'Network error while attempting to send your email. Please try again shortly.',
+    });
+  }
 });
 
 app.post('/api/ai/helper', async (req: Request, res: Response) => {

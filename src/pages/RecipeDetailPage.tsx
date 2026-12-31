@@ -17,6 +17,9 @@ import { LanguageConfig, Recipe, RecipeReview, ServiceStatus } from '../types';
 import { TranslationStrings } from '../i18n/languages';
 import { RecipeVisual } from '../components/RecipeVisual';
 import { CookingModeModal } from '../components/CookingModeModal';
+import { MomsVoicePanel } from '../components/MomsVoicePanel';
+import { CookingVideosSection } from '../components/CookingVideosSection';
+import { countryCodeToFlag } from '../lib/flags';
 
 interface TranslatedRecipePayload {
   title: string;
@@ -226,9 +229,12 @@ export const RecipeDetailPage: React.FC<RecipeDetailPageProps> = ({
             <button
               type="button"
               onClick={() => onOpenCountry(recipe.countryCode)}
-              className="text-xs font-medium text-neutral-500 underline-offset-4 hover:text-neutral-950 hover:underline dark:text-neutral-400 dark:hover:text-neutral-100"
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-neutral-500 underline-offset-4 hover:text-neutral-950 hover:underline dark:text-neutral-400 dark:hover:text-neutral-100"
             >
-              {recipe.countryName} · {recipe.continent}
+              <span aria-hidden="true">{countryCodeToFlag(recipe.countryCode)}</span>
+              <span>
+                {recipe.countryName} · {recipe.continent}
+              </span>
             </button>
             <h1 className="mt-2 font-serif text-4xl font-medium tracking-tight sm:text-5xl">
               {displayTitle}
@@ -343,6 +349,16 @@ export const RecipeDetailPage: React.FC<RecipeDetailPageProps> = ({
           </div>
         </div>
       )}
+
+      {/* Mom's Voice AI Cooking Assistant */}
+      <section className="no-print">
+        <MomsVoicePanel
+          recipe={recipe}
+          language={language}
+          translatedIngredients={translated?.ingredients?.map((i) => i.name)}
+          translatedInstructions={translated?.instructions}
+        />
+      </section>
 
       {/* Cultural Story */}
       <section className="max-w-3xl border-b border-neutral-200 pb-10 dark:border-neutral-800">
@@ -499,6 +515,9 @@ export const RecipeDetailPage: React.FC<RecipeDetailPageProps> = ({
         </div>
       </section>
 
+      {/* Cooking Tutorial Videos */}
+      <CookingVideosSection recipe={recipe} serviceStatus={serviceStatus} />
+
       {/* Ratings, Reviews & Comments */}
       <section className="no-print border-t border-neutral-200 pt-10 dark:border-neutral-800">
         <h2 className="font-serif text-2xl font-medium">
@@ -600,7 +619,9 @@ export const RecipeDetailPage: React.FC<RecipeDetailPageProps> = ({
         <CookingModeModal
           recipe={recipe}
           initialServings={servings}
+          initialLanguage={language.code}
           translatedSteps={translated?.instructions}
+          translatedIngredients={translated?.ingredients?.map((i) => i.name)}
           onClose={() => setCookingOpen(false)}
           onComplete={() => onMarkCooked(recipe)}
         />

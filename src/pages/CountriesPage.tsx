@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowRight, CheckCircle2, Search } from 'lucide-react';
 import { CONTINENTS, COUNTRIES, getCountryByCode } from '../data/countries';
 import { Continent, Recipe } from '../types';
 import { RecipeCard } from '../components/RecipeCard';
+import { countryCodeToFlag } from '../lib/flags';
 
 interface CountriesPageProps {
   recipes: Recipe[];
@@ -84,9 +85,12 @@ export const CountriesPage: React.FC<CountriesPageProps> = ({
 
         <section className="border-b border-neutral-200 pb-10 dark:border-neutral-800">
           <p className="font-mono text-xs tracking-widest uppercase text-neutral-500 dark:text-neutral-400">
-            {selectedCountry.code} · {selectedCountry.continent} · {selectedCountry.region}
+            {countryCodeToFlag(selectedCountry.code)} {selectedCountry.code} · {selectedCountry.continent} · {selectedCountry.region}
           </p>
           <h1 className="mt-2 font-serif text-4xl font-medium tracking-tight sm:text-5xl">
+            <span className="me-3" aria-hidden="true">
+              {countryCodeToFlag(selectedCountry.code)}
+            </span>
             {selectedCountry.name}
           </h1>
           <p className="mt-4 max-w-3xl text-base leading-relaxed text-neutral-600 dark:text-neutral-300">
@@ -248,7 +252,7 @@ export const CountriesPage: React.FC<CountriesPageProps> = ({
               <div className="flex items-start justify-between gap-2">
                 <div>
                   <p className="font-mono text-[11px] tracking-wider text-neutral-400">
-                    {country.code} · {country.continent}
+                    {countryCodeToFlag(country.code)} {country.code} · {country.continent}
                   </p>
                   <h2 className="mt-1 font-serif text-lg font-medium text-neutral-950 dark:text-neutral-50">
                     {country.name}

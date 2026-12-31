@@ -195,10 +195,21 @@ export interface PassportStamp {
 
 export interface FeedbackEntry {
   id: string;
-  type: 'recipe' | 'country' | 'language' | 'bug' | 'feature' | 'support';
+  type:
+    | 'feedback'
+    | 'suggestion'
+    | 'complaint'
+    | 'bug'
+    | 'recipe'
+    | 'country'
+    | 'language'
+    | 'feature'
+    | 'support';
+  name?: string;
   subject: string;
   details: string;
   contactEmail?: string;
+  deliveryStatus?: 'delivered' | 'not_configured' | 'failed';
   createdAt: string;
   status: 'Submitted' | 'Under Review' | 'Planned' | 'Completed';
 }
@@ -282,9 +293,12 @@ export interface ServiceStatus {
   aiConfigured: boolean;
   translationConfigured: boolean;
   snapCookConfigured: boolean;
+  youtubeConfigured?: boolean;
   cloudDatabaseConfigured: boolean;
   cloudAuthConfigured: boolean;
   emailServiceConfigured: boolean;
+  emailProvider?: 'emailjs' | 'formsubmit' | 'none';
+  feedbackRecipient?: string;
   storageMode: string;
   externalRequirements: {
     name: string;
@@ -296,6 +310,7 @@ export interface ServiceStatus {
 
 export type AppPage =
   | 'home'
+  | 'world-dishes'
   | 'countries'
   | 'country'
   | 'recipe'

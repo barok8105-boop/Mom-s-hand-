@@ -6,6 +6,11 @@ import { HERO_BANNER_IMAGE } from '../data/recipes';
 import { TranslationStrings } from '../i18n/languages';
 import { RecipeCard } from '../components/RecipeCard';
 import { RecipeVisual } from '../components/RecipeVisual';
+import { countryCodeToFlag } from '../lib/flags';
+
+const WORLD_HIGHLIGHT_CODES = [
+  'ET', 'IT', 'MX', 'IN', 'CN', 'JP', 'KR', 'US', 'FR', 'TR', 'NG', 'EG', 'BR', 'TH', 'GR',
+];
 
 interface HomePageProps {
   t: TranslationStrings;
@@ -19,6 +24,7 @@ interface HomePageProps {
   onToggleFavorite: (id: string) => void;
   onNavigate: (page: AppPage, param?: string) => void;
   onOpenHelper: () => void;
+  onShareToast?: (msg: string) => void;
 }
 
 const MEAL_CATEGORIES: ('All' | MealCategory)[] = [
@@ -52,6 +58,7 @@ export const HomePage: React.FC<HomePageProps> = ({
   onToggleFavorite,
   onNavigate,
   onOpenHelper,
+  onShareToast,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [mealFilter, setMealFilter] = useState<'All' | MealCategory>('All');
@@ -135,13 +142,29 @@ export const HomePage: React.FC<HomePageProps> = ({
 
   const isFiltering = searchQuery.trim().length > 0 || mealFilter !== 'All' || dietFilter !== 'All';
 
+  const worldShowcaseRecipes = useMemo(() => {
+    const picks: Recipe[] = [];
+    for (const code of WORLD_HIGHLIGHT_CODES) {
+      const hit = recipes.find((r) => r.countryCode === code && r.imageUrl) ?? recipes.find((r) => r.countryCode === code);
+      if (hit) picks.push(hit);
+      if (picks.length >= 6) break;
+    }
+    return picks;
+  }, [recipes]);
+
+  const handleRandomDish = () => {
+    if (recipes.length === 0) return;
+    const pick = recipes[Math.floor(Math.random() * recipes.length)];
+    onOpenRecipe(pick.id);
+  };
+
   const quickTools: { page: AppPage; label: string; desc: string; icon: React.ReactNode }[] = [
+    { page: 'world-dishes', label: 'World Dishes', desc: `${recipes.length} authentic global recipes`, icon: <Compass className="h-5 w-5" /> },
     { page: 'pantry', label: "What's in My Kitchen?", desc: 'Cook with ingredients you have', icon: <ChefHat className="h-5 w-5" /> },
     { page: 'snap', label: 'Snap & Cook', desc: 'Identify dishes & ingredients', icon: <Camera className="h-5 w-5" /> },
     { page: 'secret-book', label: 'Secret Recipe Book', desc: 'Save family stories & heirlooms', icon: <BookOpen className="h-5 w-5" /> },
     { page: 'budget', label: 'Cook on a Budget', desc: 'Affordable meals & swaps', icon: <Wallet className="h-5 w-5" /> },
     { page: 'surprise', label: 'Surprise Me', desc: 'Spin a dish by mood or region', icon: <Shuffle className="h-5 w-5" /> },
-    { page: 'explore', label: 'Explore the World', desc: 'Cultural culinary journeys', icon: <Compass className="h-5 w-5" /> },
   ];
 
   return (
@@ -319,11 +342,78 @@ export const HomePage: React.FC<HomePageProps> = ({
                 lowDataMode={lowDataMode}
                 onOpen={onOpenRecipe}
                 onToggleFavorite={onToggleFavorite}
+                onShareToast={onShareToast}
                 ratingSummary={reviewStats[recipe.id]}
               />
             ))}
           </div>
         )}
+      </section>
+
+      {/* Explore World Dishes Showcase */}
+      <section>
+        <div className="flex flex-wrap items-end justify-between gap-4 border-b border-neutral-200 pb-4 dark:border-neutral-800">
+          <div>
+            <p className="text-xs text-neutral-500 dark:text-neutral-400">
+              {recipes.length} authentic traditional dishes across 15+ spotlight cuisines
+            </p>
+            <h2 className="mt-1 font-serif text-3xl font-medium tracking-tight text-neutral-950 dark:text-neutral-50">
+              Explore World Dishes
+            </h2>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={handleRandomDish}
+              className="inline-flex h-10 items-center gap-2 rounded-xl border border-neutral-300 px-4 text-xs font-medium transition hover:bg-neutral-100 dark:border-neutral-700 dark:hover:bg-neutral-900"
+            >
+              <Shuffle className="h-3.5 w-3.5" />
+              Random dish
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('world-dishes')}
+              className="inline-flex h-10 items-center gap-2 rounded-xl bg-neutral-950 px-4 text-xs font-medium text-white transition hover:opacity-90 dark:bg-neutral-100 dark:text-neutral-950"
+            >
+              View all {recipes.length} dishes
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+
+        <div className="mt-4 flex gap-2 overflow-x-auto pb-2 no-scrollbar">
+          {WORLD_HIGHLIGHT_CODES.map((code) => {
+            const sample = recipes.find((r) => r.countryCode === code);
+            if (!sample) return null;
+            return (
+              <button
+                key={code}
+                type="button"
+                onClick={() => onNavigate('country', code)}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-neutral-200 px-3 py-1.5 text-xs font-medium text-neutral-800 transition hover:border-neutral-950 dark:border-neutral-800 dark:text-neutral-200 dark:hover:border-neutral-200"
+              >
+                <span aria-hidden="true">{countryCodeToFlag(code)}</span>
+                <span>{sample.countryName}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="mt-7 grid gap-x-6 gap-y-10 sm:grid-cols-2 lg:grid-cols-3">
+          {worldShowcaseRecipes.map((recipe) => (
+            <RecipeCard
+              key={recipe.id}
+              recipe={recipe}
+              isFavorite={favorites.includes(recipe.id)}
+              lowDataMode={lowDataMode}
+              onOpen={onOpenRecipe}
+              onToggleFavorite={onToggleFavorite}
+              onShareToast={onShareToast}
+              ratingSummary={reviewStats[recipe.id]}
+            />
+          ))}
+        </div>
       </section>
 
       {/* Daily Featured Recipe Split */}
@@ -338,7 +428,7 @@ export const HomePage: React.FC<HomePageProps> = ({
           </div>
           <div className="flex flex-col justify-center p-8 sm:p-12">
             <p className="text-xs text-neutral-500 dark:text-neutral-400">
-              {t.featuredToday} · {dailyFeatured.countryName} ·{' '}
+              {t.featuredToday} · {countryCodeToFlag(dailyFeatured.countryCode)} {dailyFeatured.countryName} ·{' '}
               <span className="tabular-nums">
                 {dailyFeatured.prepMinutes + dailyFeatured.cookMinutes} min
               </span>
@@ -445,6 +535,7 @@ export const HomePage: React.FC<HomePageProps> = ({
               lowDataMode={lowDataMode}
               onOpen={onOpenRecipe}
               onToggleFavorite={onToggleFavorite}
+              onShareToast={onShareToast}
               ratingSummary={reviewStats[recipe.id]}
             />
           ))}
@@ -517,6 +608,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                 lowDataMode={lowDataMode}
                 onOpen={onOpenRecipe}
                 onToggleFavorite={onToggleFavorite}
+                onShareToast={onShareToast}
               />
             ))}
           </div>

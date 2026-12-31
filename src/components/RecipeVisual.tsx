@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Recipe } from '../types';
+import { countryCodeToFlag } from '../lib/flags';
 
 interface RecipeVisualProps {
   recipe: Recipe;
@@ -90,10 +91,10 @@ export const RecipeVisual: React.FC<RecipeVisualProps> = ({
     >
       <div className="flex items-start justify-between">
         <span
-          className="font-mono text-[11px] tracking-[0.18em] uppercase opacity-80"
+          className="font-mono text-[11px] tracking-[0.18em] uppercase opacity-85"
           style={{ color: recipe.plateTheme.accent }}
         >
-          {recipe.countryCode} / {recipe.category}
+          {countryCodeToFlag(recipe.countryCode)} {recipe.countryCode} / {recipe.category}
         </span>
         {lowDataMode && recipe.imageUrl && (
           <span

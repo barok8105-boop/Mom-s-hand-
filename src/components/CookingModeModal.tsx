@@ -1,29 +1,52 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertCircle,
   ChevronLeft,
   ChevronRight,
   Pause,
   Play,
   RotateCcw,
   ShieldCheck,
+  Square,
   Volume2,
-  VolumeX,
   X,
 } from 'lucide-react';
-import { Recipe } from '../types';
+import { LanguageCode, Recipe } from '../types';
+import { countryCodeToFlag } from '../lib/flags';
 
 interface CookingModeModalProps {
   recipe: Recipe;
   initialServings: number;
+  initialLanguage?: LanguageCode;
   translatedSteps?: string[];
+  translatedIngredients?: string[];
   onClose: () => void;
   onComplete: () => void;
 }
 
+const LANG_MATCH: Record<string, string[]> = {
+  am: ['am-ET', 'am'],
+  en: ['en-US', 'en-GB', 'en'],
+  ar: ['ar-SA', 'ar-EG', 'ar'],
+  fr: ['fr-FR', 'fr'],
+  es: ['es-ES', 'es-MX', 'es'],
+  pt: ['pt-BR', 'pt-PT', 'pt'],
+  de: ['de-DE', 'de'],
+  it: ['it-IT', 'it'],
+  zh: ['zh-CN', 'zh'],
+  ja: ['ja-JP', 'ja'],
+  ko: ['ko-KR', 'ko'],
+  hi: ['hi-IN', 'hi'],
+  tr: ['tr-TR', 'tr'],
+  ru: ['ru-RU', 'ru'],
+};
+
 export const CookingModeModal: React.FC<CookingModeModalProps> = ({
   recipe,
   initialServings,
+  initialLanguage = 'en',
   translatedSteps,
+  translatedIngredients,
   onClose,
   onComplete,
 }) => {
@@ -33,8 +56,11 @@ export const CookingModeModal: React.FC<CookingModeModalProps> = ({
     recipe.instructions[0]?.timerMinutes ? recipe.instructions[0].timerMinutes * 60 : null
   );
   const [timerRunning, setTimerRunning] = useState(false);
-  const [voiceActive, setVoiceActive] = useState(false);
+
   const speechSupported = typeof window !== 'undefined' && 'speechSynthesis' in window;
+  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [voiceLang, setVoiceLang] = useState<string>(initialLanguage);
+  const [voiceStatus, setVoiceStatus] = useState<'idle' | 'speaking' | 'paused'>('idle');
 
   const steps = recipe.instructions;
   const currentStep = steps[stepIndex];
@@ -43,11 +69,33 @@ export const CookingModeModal: React.FC<CookingModeModalProps> = ({
   const progress = Math.round(((stepIndex + 1) / steps.length) * 100);
 
   useEffect(() => {
+    if (!speechSupported) return;
+    const load = () => setVoices(window.speechSynthesis.getVoices());
+    load();
+    window.speechSynthesis.addEventListener?.('voiceschanged', load);
+    return () => {
+      window.speechSynthesis.removeEventListener?.('voiceschanged', load);
+      window.speechSynthesis.cancel();
+    };
+  }, [speechSupported]);
+
+  const matchedVoice = useMemo(() => {
+    const prefixes = LANG_MATCH[voiceLang] ?? [voiceLang];
+    for (const p of prefixes) {
+      const exact = voices.find((v) => v.lang.toLowerCase() === p.toLowerCase());
+      if (exact) return exact;
+      const partial = voices.find((v) => v.lang.toLowerCase().startsWith(p.toLowerCase()));
+      if (partial) return partial;
+    }
+    return null;
+  }, [voices, voiceLang]);
+
+  useEffect(() => {
     setTimerRunning(false);
     setSecondsLeft(currentStep.timerMinutes ? currentStep.timerMinutes * 60 : null);
     if (speechSupported) {
       window.speechSynthesis.cancel();
-      setVoiceActive(false);
+      setVoiceStatus('idle');
     }
   }, [stepIndex, currentStep.timerMinutes, speechSupported]);
 
@@ -56,7 +104,9 @@ export const CookingModeModal: React.FC<CookingModeModalProps> = ({
     if (secondsLeft <= 0) {
       setTimerRunning(false);
       try {
-        const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
         if (AudioCtx) {
           const ctx = new AudioCtx();
           const osc = ctx.createOscillator();
@@ -77,26 +127,53 @@ export const CookingModeModal: React.FC<CookingModeModalProps> = ({
     return () => window.clearInterval(id);
   }, [timerRunning, secondsLeft]);
 
-  useEffect(() => {
-    return () => {
-      if (speechSupported) window.speechSynthesis.cancel();
-    };
-  }, [speechSupported]);
-
-  const toggleVoice = () => {
+  const speak = (text: string) => {
     if (!speechSupported) return;
-    if (voiceActive) {
-      window.speechSynthesis.cancel();
-      setVoiceActive(false);
-      return;
-    }
-    const utter = new SpeechSynthesisUtterance(currentText);
-    utter.rate = 0.95;
-    utter.onend = () => setVoiceActive(false);
-    utter.onerror = () => setVoiceActive(false);
     window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.rate = 0.95;
+    if (matchedVoice) {
+      utter.voice = matchedVoice;
+      utter.lang = matchedVoice.lang;
+    } else {
+      utter.lang = LANG_MATCH[voiceLang]?.[0] ?? voiceLang;
+    }
+    utter.onend = () => setVoiceStatus('idle');
+    utter.onerror = () => setVoiceStatus('idle');
+    setVoiceStatus('speaking');
     window.speechSynthesis.speak(utter);
-    setVoiceActive(true);
+  };
+
+  const readCurrentStep = () => {
+    speak(`Step ${stepIndex + 1}. ${currentText}`);
+  };
+
+  const readIngredients = () => {
+    const list = recipe.ingredients
+      .map((item, idx) => {
+        const qty = Math.round(item.amount * scale * 100) / 100;
+        const name = translatedIngredients?.[idx] ?? item.name;
+        return `${qty} ${item.unit} ${name}`;
+      })
+      .join('. ');
+    speak(`Ingredients for ${servings} servings of ${recipe.title}. ${list}`);
+  };
+
+  const togglePauseResume = () => {
+    if (!speechSupported || voiceStatus === 'idle') return;
+    if (voiceStatus === 'paused') {
+      window.speechSynthesis.resume();
+      setVoiceStatus('speaking');
+    } else {
+      window.speechSynthesis.pause();
+      setVoiceStatus('paused');
+    }
+  };
+
+  const stopVoice = () => {
+    if (!speechSupported) return;
+    window.speechSynthesis.cancel();
+    setVoiceStatus('idle');
   };
 
   const formatTime = (sec: number) => {
@@ -113,34 +190,23 @@ export const CookingModeModal: React.FC<CookingModeModalProps> = ({
       aria-label={`Cooking Mode for ${recipe.title}`}
     >
       {/* Top Bar */}
-      <header className="flex items-center justify-between border-b border-neutral-200 px-5 py-4 dark:border-neutral-800">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-200 px-5 py-4 dark:border-neutral-800">
         <div>
           <p className="text-xs text-neutral-500 dark:text-neutral-400">
-            Cooking Mode · Step {stepIndex + 1} of {steps.length}
+            {countryCodeToFlag(recipe.countryCode)} {recipe.countryName} · Cooking Mode · Step{' '}
+            {stepIndex + 1} of {steps.length}
           </p>
           <h2 className="font-serif text-xl font-medium">{recipe.title}</h2>
         </div>
 
-        <div className="flex items-center gap-2">
-          {speechSupported && (
-            <button
-              type="button"
-              onClick={toggleVoice}
-              className="inline-flex h-10 items-center gap-2 rounded-lg border border-neutral-300 px-3 text-xs font-medium hover:bg-neutral-100 dark:border-neutral-700 dark:hover:bg-neutral-900"
-            >
-              {voiceActive ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
-              <span className="hidden sm:inline">{voiceActive ? 'Stop voice' : 'Read step'}</span>
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Exit cooking mode"
-            className="flex h-10 w-10 items-center justify-center rounded-lg border border-neutral-300 hover:bg-neutral-100 dark:border-neutral-700 dark:hover:bg-neutral-900"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Exit cooking mode"
+          className="flex h-10 w-10 items-center justify-center rounded-lg border border-neutral-300 hover:bg-neutral-100 dark:border-neutral-700 dark:hover:bg-neutral-900"
+        >
+          <X className="h-4 w-4" />
+        </button>
       </header>
 
       {/* Progress Bar */}
@@ -161,8 +227,105 @@ export const CookingModeModal: React.FC<CookingModeModalProps> = ({
             {currentText}
           </p>
 
+          {/* Mom's Voice Transport Bar */}
+          {speechSupported ? (
+            <div className="mt-7 rounded-2xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-900">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-2 text-xs font-semibold">
+                  <Volume2 className="h-4 w-4" />
+                  Mom’s Voice
+                </span>
+                <select
+                  aria-label="Cooking Mode voice language"
+                  value={voiceLang}
+                  onChange={(e) => {
+                    stopVoice();
+                    setVoiceLang(e.target.value);
+                  }}
+                  className="h-8 rounded-lg border border-neutral-300 bg-white px-2 text-xs dark:border-neutral-700 dark:bg-neutral-950"
+                >
+                  <option value="en">English</option>
+                  <option value="am">Amharic (አማርኛ)</option>
+                  <option value="ar">Arabic</option>
+                  <option value="fr">French</option>
+                  <option value="es">Spanish</option>
+                  <option value="it">Italian</option>
+                  <option value="de">German</option>
+                  <option value="pt">Portuguese</option>
+                  <option value="zh">Chinese</option>
+                  <option value="ja">Japanese</option>
+                  <option value="ko">Korean</option>
+                  <option value="hi">Hindi</option>
+                  <option value="tr">Turkish</option>
+                  <option value="ru">Russian</option>
+                </select>
+              </div>
+
+              {!matchedVoice && voices.length > 0 && (
+                <p className="mt-2.5 flex items-start gap-1.5 text-[11px] text-amber-800 dark:text-amber-300">
+                  <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  No native {voiceLang.toUpperCase()} voice installed on this device; browser default voice will be used if available.
+                </p>
+              )}
+
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={readCurrentStep}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-neutral-950 px-3 text-xs font-medium text-white dark:bg-neutral-100 dark:text-neutral-950"
+                >
+                  <Play className="h-3.5 w-3.5" />
+                  Read step
+                </button>
+                <button
+                  type="button"
+                  onClick={readIngredients}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-3 text-xs font-medium dark:border-neutral-700 dark:bg-neutral-950"
+                >
+                  Read ingredients
+                </button>
+                {voiceStatus !== 'idle' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={togglePauseResume}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-3 text-xs font-medium dark:border-neutral-700 dark:bg-neutral-950"
+                    >
+                      {voiceStatus === 'paused' ? (
+                        <Play className="h-3.5 w-3.5" />
+                      ) : (
+                        <Pause className="h-3.5 w-3.5" />
+                      )}
+                      {voiceStatus === 'paused' ? 'Resume' : 'Pause'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={readCurrentStep}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-3 text-xs font-medium dark:border-neutral-700 dark:bg-neutral-950"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      Repeat
+                    </button>
+                    <button
+                      type="button"
+                      onClick={stopVoice}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-3 text-xs font-medium dark:border-neutral-700 dark:bg-neutral-950"
+                    >
+                      <Square className="h-3 w-3" />
+                      Stop
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          ) : (
+            <p className="mt-6 text-xs text-neutral-500">
+              Voice narration (SpeechSynthesis) is unavailable in this browser.
+            </p>
+          )}
+
           {secondsLeft !== null && (
-            <div className="mt-8 inline-flex flex-wrap items-center gap-4 rounded-2xl border border-neutral-200 bg-neutral-50 px-5 py-4 dark:border-neutral-800 dark:bg-neutral-900">
+            <div className="mt-6 inline-flex flex-wrap items-center gap-4 rounded-2xl border border-neutral-200 bg-neutral-50 px-5 py-4 dark:border-neutral-800 dark:bg-neutral-900">
               <div>
                 <p className="text-xs text-neutral-500 dark:text-neutral-400">Step timer</p>
                 <p className="font-mono text-3xl font-medium tabular-nums">
@@ -231,7 +394,9 @@ export const CookingModeModal: React.FC<CookingModeModalProps> = ({
                   key={idx}
                   className="flex items-baseline justify-between gap-3 border-b border-neutral-100 pb-2 dark:border-neutral-900"
                 >
-                  <span className="text-neutral-700 dark:text-neutral-300">{item.name}</span>
+                  <span className="text-neutral-700 dark:text-neutral-300">
+                    {translatedIngredients?.[idx] ?? item.name}
+                  </span>
                   <span className="shrink-0 font-mono text-xs tabular-nums text-neutral-500">
                     {qty} {item.unit}
                   </span>

@@ -32,7 +32,7 @@ import {
   ServiceStatus,
   WeeklyMealPlan,
 } from './types';
-import { STARTER_RECIPES } from './data/recipes';
+import { ALL_RECIPES } from './data/worldDishes';
 import {
   INITIAL_CHALLENGES,
   INITIAL_RELEASES,
@@ -50,6 +50,7 @@ import { BrandMark } from './components/BrandMark';
 import { HelperDrawer } from './components/HelperDrawer';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { HomePage } from './pages/HomePage';
+import { WorldDishesPage } from './pages/WorldDishesPage';
 import { CountriesPage } from './pages/CountriesPage';
 import { RecipeDetailPage } from './pages/RecipeDetailPage';
 import {
@@ -127,6 +128,7 @@ const INITIAL_PREFS: NotificationPrefs = {
 };
 
 const KITCHEN_SUBNAV: { page: AppPage; label: string }[] = [
+  { page: 'world-dishes', label: 'World Dishes' },
   { page: 'pantry', label: "What's in My Kitchen?" },
   { page: 'snap', label: 'Snap & Cook' },
   { page: 'secret-book', label: 'Secret Recipe Book' },
@@ -301,8 +303,22 @@ export default function App() {
     });
   };
 
+  const reviewStats = useMemo(() => {
+    const map: Record<string, { sum: number; count: number }> = {};
+    for (const r of reviews) {
+      if (!map[r.recipeId]) map[r.recipeId] = { sum: 0, count: 0 };
+      map[r.recipeId].sum += r.rating;
+      map[r.recipeId].count += 1;
+    }
+    const out: Record<string, { avg: number; count: number }> = {};
+    for (const [id, v] of Object.entries(map)) {
+      out[id] = { avg: v.sum / v.count, count: v.count };
+    }
+    return out;
+  }, [reviews]);
+
   const activeRecipe = selectedRecipeId
-    ? STARTER_RECIPES.find((r) => r.id === selectedRecipeId) ?? null
+    ? ALL_RECIPES.find((r) => r.id === selectedRecipeId) ?? null
     : null;
 
   const isKitchenSubPage = KITCHEN_SUBNAV.some((k) => k.page === page);
@@ -323,7 +339,7 @@ export default function App() {
   };
 
   const handleAddToMealPlan = (recipeId: string) => {
-    const rec = STARTER_RECIPES.find((r) => r.id === recipeId);
+    const rec = ALL_RECIPES.find((r) => r.id === recipeId);
     const defaultDay = 'Monday';
     const slotKey =
       rec?.category === 'Breakfast'
@@ -448,7 +464,7 @@ export default function App() {
         {page === 'home' && (
           <HomePage
             t={t}
-            recipes={STARTER_RECIPES}
+            recipes={ALL_RECIPES}
             favorites={favorites}
             recentlyViewed={recentlyViewed}
             reviews={reviews}
@@ -457,6 +473,7 @@ export default function App() {
             onOpenRecipe={openRecipe}
             onToggleFavorite={toggleFavorite}
             onNavigate={navigate}
+            onShareToast={showToast}
             onOpenHelper={() => {
               setHelperRecipe(null);
               setHelperOpen(true);
@@ -464,9 +481,22 @@ export default function App() {
           />
         )}
 
+        {page === 'world-dishes' && (
+          <WorldDishesPage
+            recipes={ALL_RECIPES}
+            favorites={favorites}
+            lowDataMode={lowDataMode}
+            onOpenRecipe={openRecipe}
+            onToggleFavorite={toggleFavorite}
+            onOpenCountry={(code) => navigate('country', code)}
+            onShareToast={showToast}
+            ratingStats={reviewStats}
+          />
+        )}
+
         {page === 'countries' && (
           <CountriesPage
-            recipes={STARTER_RECIPES}
+            recipes={ALL_RECIPES}
             favorites={favorites}
             lowDataMode={lowDataMode}
             initialContinent={countryContinentParam}
@@ -544,7 +574,7 @@ export default function App() {
 
         {page === 'explore' && (
           <ExploreWorldView
-            recipes={STARTER_RECIPES}
+            recipes={ALL_RECIPES}
             onOpenCountry={(code) => navigate('country', code)}
             onOpenRecipe={openRecipe}
           />
@@ -552,7 +582,7 @@ export default function App() {
 
         {page === 'pantry' && (
           <PantryMatcherView
-            recipes={STARTER_RECIPES}
+            recipes={ALL_RECIPES}
             favorites={favorites}
             lowDataMode={lowDataMode}
             onOpenRecipe={openRecipe}
@@ -570,7 +600,7 @@ export default function App() {
 
         {page === 'secret-book' && (
           <SecretRecipeBookView
-            recipes={STARTER_RECIPES}
+            recipes={ALL_RECIPES}
             favorites={favorites}
             personalRecipes={personalRecipes}
             folders={folders}
@@ -619,7 +649,7 @@ export default function App() {
 
         {page === 'planner' && (
           <MealPlannerView
-            recipes={STARTER_RECIPES}
+            recipes={ALL_RECIPES}
             mealPlan={mealPlan}
             onUpdateSlot={(day, meal, recipeId) => {
               setMealPlan((prev) => ({
@@ -640,7 +670,7 @@ export default function App() {
 
         {page === 'budget' && (
           <BudgetCookView
-            recipes={STARTER_RECIPES}
+            recipes={ALL_RECIPES}
             language={languageConfig}
             serviceStatus={serviceStatus}
             onOpenRecipe={openRecipe}
@@ -656,7 +686,7 @@ export default function App() {
 
         {page === 'surprise' && (
           <SurpriseMeView
-            recipes={STARTER_RECIPES}
+            recipes={ALL_RECIPES}
             favorites={favorites}
             lowDataMode={lowDataMode}
             onOpenRecipe={openRecipe}
@@ -715,7 +745,7 @@ export default function App() {
 
         {page === 'passport' && (
           <KitchenPassportView
-            recipes={STARTER_RECIPES}
+            recipes={ALL_RECIPES}
             stamps={stamps}
             personalRecipeCount={personalRecipes.length}
             passportPublic={currentUser?.privacyPassportPublic ?? false}
@@ -744,6 +774,7 @@ export default function App() {
           <FeedbackAndRoadmapView
             feedbackList={feedbackList}
             roadmap={roadmap}
+            serviceStatus={serviceStatus}
             onSubmitFeedback={(entry) => {
               setFeedbackList((prev) => [
                 {
@@ -754,7 +785,11 @@ export default function App() {
                 },
                 ...prev,
               ]);
-              showToast('Thank you — feedback recorded');
+              if (entry.deliveryStatus === 'delivered') {
+                showToast('Message delivered to barok8105@gmail.com');
+              } else {
+                showToast('Saved locally (email delivery requires setup)');
+              }
             }}
             onVoteRoadmap={(id) => {
               setRoadmap((prev) =>
@@ -868,6 +903,7 @@ export default function App() {
 
             <div className="space-y-2 text-xs">
               <p className="font-semibold text-neutral-900 dark:text-neutral-100">Discover</p>
+              <button type="button" onClick={() => navigate('world-dishes')} className="block text-neutral-600 hover:underline dark:text-neutral-400">Explore World Dishes</button>
               <button type="button" onClick={() => navigate('countries')} className="block text-neutral-600 hover:underline dark:text-neutral-400">Countries Directory</button>
               <button type="button" onClick={() => navigate('explore')} className="block text-neutral-600 hover:underline dark:text-neutral-400">Explore the World</button>
               <button type="button" onClick={() => navigate('passport')} className="block text-neutral-600 hover:underline dark:text-neutral-400">Kitchen Passport</button>
@@ -1005,6 +1041,7 @@ export default function App() {
             {/* All Sections */}
             <div className="mt-5 space-y-1 text-sm">
               {[
+                { page: 'world-dishes' as AppPage, label: 'Explore World Dishes', icon: Globe },
                 { page: 'passport' as AppPage, label: 'Kitchen Passport', icon: Compass },
                 { page: 'secret-book' as AppPage, label: "Mom's Secret Recipe Book", icon: BookOpen },
                 { page: 'planner' as AppPage, label: 'Weekly Meal Planner', icon: BookOpen },
